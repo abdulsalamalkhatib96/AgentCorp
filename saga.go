@@ -80,7 +80,7 @@ const sagaClaimGuard=` AND NOT EXISTS (
 // Global maintenance, analogous to expired-lease reconciliation. A failed,
 // unknown or rejected inverse blocks all later inverses; no automatic retry.
 func(e *enterprise) stopBlockedCompensations(ctx context.Context)error{
- _,err:=e.db.ExecContext(ctx,`WITH stopped AS (
+ return e.dispatchExec(ctx,`WITH stopped AS (
  UPDATE ac_tool_calls q SET status='rejected',error='Earlier compensation did not succeed; inspect saga before further action',updated_at=now()
  WHERE q.status IN ('pending','queued') AND EXISTS (
  SELECT 1 FROM ac_compensations n JOIN ac_compensations p
@@ -89,5 +89,4 @@ func(e *enterprise) stopBlockedCompensations(ctx context.Context)error{
  WHERE n.company_id=q.company_id AND n.inverse_id=q.id AND n.saga_task_id IS NOT NULL AND prior.status IN ('failed','unknown','rejected'))
  RETURNING q.company_id,q.id)
  INSERT INTO ac_audit(company_id,action,target_id) SELECT company_id,'compensation.blocked',id FROM stopped`)
- return err
 }

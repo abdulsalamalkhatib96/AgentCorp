@@ -276,12 +276,13 @@ func(e *enterprise) scheduleAction(w http.ResponseWriter,r *http.Request,i ident
 // One due occurrence per transaction; SKIP LOCKED makes multiple scheduler
 // instances safe. No historical catch-up bursts or automatic external calls.
 func(e *enterprise) tickSchedule(ctx context.Context)(bool,error){
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return false,err};defer tx.Rollback()
+ tx,err:=e.beginDispatcherTx(ctx);if err!=nil{return false,err};defer tx.Rollback()
  var i identity;var id,objective,dept string;var ids []byte;var due time.Time;var minutes,runs,max int;var auto bool
- err=tx.QueryRowContext(ctx,`SELECT company_id,id,created_by,objective_id,department_id,knowledge_ids,next_run,interval_minutes,runs,max_runs,auto_queue
- FROM ac_schedules WHERE enabled AND next_run<=now() AND runs<max_runs ORDER BY next_run,id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&i.company,&id,&i.user,&objective,&dept,&ids,&due,&minutes,&runs,&max,&auto)
+ err=tx.QueryRowContext(ctx,`SELECT company_id,id
+ FROM ac_schedules WHERE enabled AND next_run<=now() AND runs<max_runs ORDER BY next_run,id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&i.company,&id)
  if errors.Is(err,sql.ErrNoRows){return false,nil};if err!=nil{return false,err}
  if err=e.adoptWorker(ctx,tx,i.company);err!=nil{return false,err}
+ if err=tx.QueryRowContext(ctx,"SELECT created_by,objective_id,department_id,knowledge_ids,next_run,interval_minutes,runs,max_runs,auto_queue FROM ac_schedules WHERE company_id=$1 AND id=$2",i.company,id).Scan(&i.user,&objective,&dept,&ids,&due,&minutes,&runs,&max,&auto);err!=nil{return false,err}
  pause:=func(reason string)(bool,error){
   if _,err:=tx.ExecContext(ctx,"UPDATE ac_schedules SET enabled=false,reason=$3 WHERE company_id=$1 AND id=$2",i.company,id,reason);err!=nil{return false,err}
   if err:=audit(ctx,tx,identity{company:i.company},"schedule.paused",id);err!=nil{return false,err};return true,tx.Commit()

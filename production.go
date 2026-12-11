@@ -19,7 +19,7 @@ import (
 
 type deployment struct{
  origin,host,cert,key,process,opsToken string
- credits,rls,rate,rlsWrites,rlsWorkers,modelBudget bool
+ credits,rls,rate,rlsWrites,rlsWorkers,rlsRuntime,modelBudget bool
  modelRates map[string]modelRateCeiling
  mcpRates map[string]map[string]int64
  stripeSecret string
@@ -29,6 +29,8 @@ func deploymentFromEnv(dsn string)(deployment,error){
  d:=deployment{origin:os.Getenv("AGENTCORP_PUBLIC_ORIGIN"),cert:os.Getenv("AGENTCORP_TLS_CERT"),key:os.Getenv("AGENTCORP_TLS_KEY"),process:os.Getenv("AGENTCORP_PROCESS"),opsToken:os.Getenv("AGENTCORP_OPS_TOKEN"),
  credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1",modelBudget:os.Getenv("AGENTCORP_ENFORCE_MODEL_BUDGET")=="1"}
  d.rlsWorkers=os.Getenv("AGENTCORP_RLS_WORKERS")=="1"
+ d.rlsRuntime=os.Getenv("AGENTCORP_RLS_RUNTIME")=="1"
+ if d.rlsRuntime&&!d.rlsWorkers{return d,errors.New("Runtime roles require scoped workers")}
  if d.rlsWorkers&&!d.rls{return d,errors.New("Scoped workers require scoped reads")}
  d.stripeSecret=os.Getenv("AGENTCORP_STRIPE_WEBHOOK_SECRET");d.stripeLive=os.Getenv("AGENTCORP_STRIPE_LIVE")=="1"
  if d.stripeSecret!=""{if !strings.HasPrefix(d.stripeSecret,"whsec_")||len(d.stripeSecret)<20||!d.credits{return d,errors.New("Stripe webhook requires signing secret and credit enforcement")};if d.stripeLive&&d.origin==""{return d,errors.New("Live Stripe requires explicit TLS origin")}}

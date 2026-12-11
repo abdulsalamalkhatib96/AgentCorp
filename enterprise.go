@@ -244,7 +244,8 @@ func (e *enterprise) session(ctx context.Context, r *http.Request) (identity, er
 		return identity{}, reject(401, "Sign in required")
 	}
 	i := identity{}
-	err = e.db.QueryRowContext(ctx, "SELECT user_id FROM ac_sessions WHERE token_hash=$1 AND expires_at>now()", digest(c.Value)).Scan(&i.user)
+	tx,err:=e.beginIdentityTx(ctx,"","",digest(c.Value));if err!=nil{return i,err};defer tx.Rollback()
+ err = tx.QueryRowContext(ctx, "SELECT user_id FROM ac_sessions WHERE token_hash=$1 AND expires_at>now()", digest(c.Value)).Scan(&i.user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return i, reject(401, "Sign in required")
 	}
@@ -259,7 +260,8 @@ func (e *enterprise) company(ctx context.Context, r *http.Request) (identity, er
 	if len(i.company) != 64 {
 		return i, reject(403, "Select a company")
 	}
-	err = e.db.QueryRowContext(ctx, "SELECT role FROM ac_memberships WHERE company_id=$1 AND user_id=$2", i.company, i.user).Scan(&i.role)
+	tx,err:=e.beginIdentityTx(ctx,i.user,"","");if err!=nil{return i,err};defer tx.Rollback()
+ err = tx.QueryRowContext(ctx, "SELECT role FROM ac_memberships WHERE company_id=$1 AND user_id=$2", i.company, i.user).Scan(&i.role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return i, reject(403, "Company access denied")
 	}
@@ -300,13 +302,10 @@ func (e *enterprise) login(w http.ResponseWriter, r *http.Request) error {
  if !validEmail(email) || !validPassword(in.Password) {
 		return reject(401, "Invalid credentials")
 	}
-	tx, err := e.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var id, hash string
-	err = tx.QueryRowContext(r.Context(), "SELECT id,password_hash FROM ac_users WHERE email=$1 FOR SHARE", email).Scan(&id, &hash)
+	tx, err := e.beginIdentityTx(r.Context(),"",email,"")
+ if err != nil {return err};defer tx.Rollback()
+ var id, hash string
+	err = tx.QueryRowContext(r.Context(), "SELECT id,password_hash FROM ac_users WHERE email=$1", email).Scan(&id, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A fixed valid bcrypt hash keeps unknown-user work comparable.
 		_ = bcrypt.CompareHashAndPassword([]byte("$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxFoU5Zog2DQjFcG1lOqD0SL87K"), []byte(in.Password))
@@ -315,7 +314,9 @@ func (e *enterprise) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+	if err=e.identityUser(r.Context(),tx,id);err!=nil{return err}
+ if err=tx.QueryRowContext(r.Context(),"SELECT password_hash FROM ac_users WHERE id=$1 FOR SHARE",id).Scan(&hash);err!=nil{return err}
+ if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
 		return reject(401, "Invalid credentials")
 	}
 	token := randomID()
@@ -584,9 +585,8 @@ func (e *enterprise) handler() http.Handler {
  wrap("POST /api/auth/login", e.login)
 	wrap("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) error {
 		if c, err := r.Cookie("agentcorp_session"); err == nil {
-			if _, err = e.db.ExecContext(r.Context(), "DELETE FROM ac_sessions WHERE token_hash=$1", digest(c.Value)); err != nil {
-				return err
-			}
+			tx,err:=e.beginIdentityTx(r.Context(),"","",digest(c.Value));if err!=nil{return err};defer tx.Rollback()
+ if _,err=tx.ExecContext(r.Context(),"DELETE FROM ac_sessions WHERE token_hash=$1",digest(c.Value));err!=nil{return err};if err=tx.Commit();err!=nil{return err}
 		}
 		http.SetCookie(w, &http.Cookie{Name: "agentcorp_session", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil})
 		jsonResponse(w, 200, map[string]bool{"ok": true})
@@ -604,12 +604,8 @@ func (e *enterprise) handler() http.Handler {
 		if !validPassword(in.Current) || !validPassword(in.Next) {
 			return reject(400, "Passwords must be 12–72 bytes")
 		}
-		tx, err := e.db.BeginTx(r.Context(), nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		var hash string
+		tx,err:=e.beginIdentityTx(r.Context(),i.user,"","");if err!=nil{return err};defer tx.Rollback()
+ var hash string
 		if err = tx.QueryRowContext(r.Context(), "SELECT password_hash FROM ac_users WHERE id=$1 FOR UPDATE", i.user).Scan(&hash); err != nil {
 			return err
 		}
@@ -679,7 +675,8 @@ func (e *enterprise) handler() http.Handler {
 		if err != nil {
 			return err
 		}
-		return e.read(r.Context(), w, "SELECT COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'role',m.role) ORDER BY c.name),'[]') FROM ac_memberships m JOIN ac_companies c ON c.id=m.company_id WHERE m.user_id=$1", i.user)
+		tx,err:=e.beginIdentityTx(r.Context(),i.user,"","");if err!=nil{return err};defer tx.Rollback()
+ data,err:=queryJSON(r.Context(),tx,"SELECT COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'role',m.role) ORDER BY c.name),'[]') FROM ac_memberships m JOIN ac_companies c ON c.id=m.company_id WHERE m.user_id=$1",i.user);if err!=nil{return err};jsonResponse(w,200,data);return nil
 	})
 	wrap("POST /api/companies", func(w http.ResponseWriter, r *http.Request) error {
 		i, err := e.session(r.Context(), r)
@@ -808,9 +805,13 @@ func (e *enterprise) handler() http.Handler {
 func (e *enterprise) claim(ctx context.Context) (enterpriseJob, error) {
 	j := enterpriseJob{Lease: randomID()}
 	var plan, steps, advanced []byte
-	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tasks WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
+	tx,err:=e.beginDispatcherTx(ctx);if err!=nil{return j,err};defer tx.Rollback()
+ err = tx.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tasks WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE ac_tasks t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
- FROM candidate c WHERE t.company_id=c.company_id AND t.id=c.id RETURNING t.company_id,t.id,t.goal,t.status,t.plan,t.steps,t.advanced,t.kind`, j.Lease).Scan(&j.Company, &j.ID, &j.Goal, &j.Status, &plan, &steps, &advanced,&j.Kind)
+ FROM candidate c WHERE t.company_id=c.company_id AND t.id=c.id RETURNING t.company_id,t.id`,j.Lease).Scan(&j.Company,&j.ID)
+ if err!=nil{return j,err}
+ if err=e.adoptWorker(ctx,tx,j.Company);err!=nil{return j,err}
+ err=tx.QueryRowContext(ctx,"SELECT goal,status,plan,steps,advanced,kind FROM ac_tasks WHERE company_id=$1 AND id=$2",j.Company,j.ID).Scan(&j.Goal,&j.Status,&plan,&steps,&advanced,&j.Kind)
 	if err != nil {
 		return j, err
 	}
@@ -822,8 +823,7 @@ func (e *enterprise) claim(ctx context.Context) (enterpriseJob, error) {
 			return j, err
 		}
 	}
-	err = json.Unmarshal(steps, &j.Steps)
-	return j, err
+	if err=json.Unmarshal(steps,&j.Steps);err!=nil{return j,err};return j,tx.Commit()
 }
 func (e *enterprise) checkpoint(ctx context.Context, j enterpriseJob, status, message string) error {
  tx, err := e.beginWorkerTx(ctx,j.Company)
@@ -853,11 +853,10 @@ func (e *enterprise) checkpoint(ctx context.Context, j enterpriseJob, status, me
 }
 func (e *enterprise) expire(ctx context.Context) error {
 	// Unknown provider-side outcomes are not replayed automatically. Preserve completed steps.
-	_, err := e.db.ExecContext(ctx, `WITH expired AS (UPDATE ac_tasks SET status='failed',error='Worker lease expired; inspect before retrying',lease_token=NULL,lease_until=NULL,updated_at=now(),
+	return e.dispatchExec(ctx, `WITH expired AS (UPDATE ac_tasks SET status='failed',error='Worker lease expired; inspect before retrying',lease_token=NULL,lease_until=NULL,updated_at=now(),
  steps=(SELECT COALESCE(jsonb_agg(CASE WHEN s->>'status'='running' THEN s||'{"status":"failed"}'::jsonb WHEN s->>'status'='pending' THEN s||'{"status":"skipped"}'::jsonb ELSE s END ORDER BY n),'[]'::jsonb) FROM jsonb_array_elements(steps) WITH ORDINALITY AS x(s,n))
  WHERE status='running' AND lease_until<=now() RETURNING company_id,id)
  INSERT INTO ac_audit(company_id,action,target_id) SELECT company_id,'task.lease_expired',id FROM expired`)
-	return err
 }
 func (e *enterprise) provider(ctx context.Context, company, id string) (Provider, error) {
 	if id == "" {
@@ -959,6 +958,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
  if deploy.rls{if err=e.installTenantReadPolicies(start);err!=nil{return err}}
  if deploy.rlsWrites{if err=e.installTenantWritePolicies(start);err!=nil{return err}}
  if deploy.rlsWorkers{if err=e.installTenantWorkerPolicies(start);err!=nil{return err}}
+ if deploy.rlsRuntime{if err=e.installRuntimePolicies(start);err!=nil{return err}}
 	if err = e.bootstrap(start, os.Getenv("AGENTCORP_BOOTSTRAP_EMAIL"), os.Getenv("AGENTCORP_BOOTSTRAP_PASSWORD")); err != nil {
 		return err
 	}
