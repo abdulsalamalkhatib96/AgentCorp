@@ -152,7 +152,8 @@ func (e *enterprise) migrate(ctx context.Context) error {
 			}
 		}
 	}
-	if err = seedBuiltin(ctx, tx, ""); err != nil {
+	if err=migrateToolResume(ctx,tx);err!=nil{return err}
+ if err = seedBuiltin(ctx, tx, ""); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -911,7 +912,8 @@ func (e *enterprise) worker(ctx context.Context) {
 		if err := e.expire(ctx); err != nil {
 			log.Printf("lease cleanup failed: %T", err)
 		}
-		j, err := e.claim(ctx)
+		if _,err:=e.resumeToolMission(ctx);err!=nil{log.Printf("tool resume reconciliation failed: %T",err)}
+ j, err := e.claim(ctx)
 		if err == nil {
 			e.executeJob(ctx, j)
 			continue

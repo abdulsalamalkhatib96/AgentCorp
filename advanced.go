@@ -43,6 +43,7 @@ type reportArtifact struct {
 	Feedback string `json:"feedback"`
 }
 type advancedRun struct {
+ ResumeReady bool `json:"resume_ready,omitempty"`
 	Options advancedOptions `json:"options"`
 	Graph   graphPlan       `json:"graph"`
 	Calls   int             `json:"calls"`
@@ -103,7 +104,7 @@ func validateGraph(g graphPlan, workforce []plannedAgent, max int) error {
 	}
 	nodes := map[string]graphNode{}
 	for _, n := range g.Nodes {
-		if !nodeID.MatchString(n.ID) || !allowed[n.AgentID] || !validText(n.Instruction, 3, 1600) || (n.OutputType != "text" && n.OutputType != "report" && n.OutputType != "tool_request") {
+		if !nodeID.MatchString(n.ID) || !allowed[n.AgentID] || !validText(n.Instruction, 3, 1600) || (n.OutputType != "text" && n.OutputType != "report" && n.OutputType != "tool_request" && n.OutputType != toolResultType) {
 			return errors.New("Invalid node contract or agent")
 		}
 		if _, exists := nodes[n.ID]; exists {
@@ -184,7 +185,7 @@ func parseArtifact(kind, output string) (string, *reportArtifact, error) {
 	if kind == "text" {
 		return output, nil, nil
 	}
-	if kind == "tool_request" {
+	if kind == "tool_request" || kind == toolResultType {
 		var r toolRequest
 		if err := decodeStrict([]byte(output), &r); err != nil {
 			return "", nil, err
@@ -280,7 +281,7 @@ func (e *enterprise) advancedCheckpoint(ctx context.Context, j enterpriseJob, st
 			return err
 		}
 		for _, s := range j.Steps {
-			if s.Status != "done" || s.Output == "" || s.ArtifactType == "tool_request" {
+			if s.Status != "done" || s.Output == "" || s.ArtifactType == "tool_request" || s.ArtifactType == toolResultType {
 				continue
 			}
 			if _, err = tx.ExecContext(ctx, "INSERT INTO ac_agent_memory(company_id,agent_id,task_id,node_id,content) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING", j.Company, s.Agent, j.ID, s.Node, truncateUTF8(s.Output, 1500)); err != nil {
@@ -354,7 +355,7 @@ func (e *enterprise) runNode(ctx context.Context, j enterpriseJob, n graphNode, 
 	}
 	// Only explicitly declared, validated predecessor artifacts are passed to the model.
 	contextData := map[string]any{"mission": j.Goal, "instruction": n.Instruction, "untrusted_memory": memory}
-	if n.OutputType == "tool_request" {
+	if n.OutputType == "tool_request" || n.OutputType == toolResultType {
 		if !j.Advanced.Options.Tools || p.Mode() == "demo" {
 			result.err = errors.New("Tool proposals unavailable")
 			return result
@@ -376,7 +377,7 @@ func (e *enterprise) runNode(ctx context.Context, j enterpriseJob, n graphNode, 
 	if n.OutputType == "report" {
 		a.Role += " Return only a JSON object with string fields summary, decision (accept or revise), feedback (required when revise). No Markdown."
 	}
-	if n.OutputType == "tool_request" {
+	if n.OutputType == "tool_request" || n.OutputType == toolResultType {
 		a.Role += " Return only a JSON object with connection_id, tool, arguments (object), exactly matching one of the supplied allowed_tools. Propose only; no action has occurred."
 	}
 	var output string
@@ -401,7 +402,7 @@ func (e *enterprise) runNode(ctx context.Context, j enterpriseJob, n graphNode, 
 		return result
 	}
 	result.output, result.report, result.err = parseArtifact(n.OutputType, output)
-	if result.err == nil && n.OutputType == "tool_request" {
+	if result.err == nil && (n.OutputType == "tool_request" || n.OutputType == toolResultType) {
 		var req toolRequest
 		_ = decodeStrict([]byte(result.output), &req)
 		access, err := accessTool(call, e.db, j.Company, agent.ID, req.ConnectionID, req.Tool, false)
@@ -421,7 +422,7 @@ func (e *enterprise) advancedJob(ctx context.Context, j enterpriseJob, resolve m
 	fail := func(reason string) {
 		for k := range j.Steps {
 			switch j.Steps[k].Status {
-			case "running":
+			case "running", waitingToolStatus:
 				j.Steps[k].Status = "failed"
 			case "pending":
 				j.Steps[k].Status = "skipped"
@@ -432,15 +433,19 @@ func (e *enterprise) advancedJob(ctx context.Context, j enterpriseJob, resolve m
 	if r == nil || r.Options.normalize(j.Plan) != nil {
 		return
 	}
-	if len(r.Graph.Nodes) != 0 || r.Calls != 0 {
-		fail("Unexpected resumed execution; inspect before retrying")
-		return
-	}
+	resuming:=r.ResumeReady
+ if resuming{
+  if err:=validResumption(j);err!=nil{fail("Invalid durable resume checkpoint");return}
+  r.ResumeReady=false
+  r.Events=append(r.Events,"execution.resumed")
+ }else if len(r.Graph.Nodes)!=0||r.Calls!=0{fail("Unexpected resumed execution; inspect before retrying");return}
 	agentsByID := map[string]plannedAgent{}
 	for _, a := range j.Plan {
 		agentsByID[a.ID] = a
 	}
-	planner := agentsByID[r.Options.Planner]
+var err error
+ if !resuming {
+ planner := agentsByID[r.Options.Planner]
 	// Charge the attempt before resolving or calling the model; never retry unknown outcomes.
 	r.Calls++
 	r.Events = append(r.Events, "planning.started")
@@ -479,7 +484,7 @@ func (e *enterprise) advancedJob(ctx context.Context, j enterpriseJob, resolve m
 		agent := planner.Agent
 		agent.Role = "Workflow planner. Return only JSON {\"nodes\":[{\"id\":\"node-1\",\"agent_id\":\"available agent ID\",\"instruction\":\"work instruction\",\"output_type\":\"text or report\",\"inputs\":[{\"node\":\"predecessor ID\",\"type\":\"matching output_type\"}]}]}. Build an acyclic goal-specific graph; independent work should have no edge. Reuse agents if useful. Use lowercase node identifiers, never prefix repair-. Do not set repair_of. No tools or external actions."
 		if r.Options.Tools {
-			agent.Role += " A leaf node may use output_type tool_request when its employee has a relevant granted tool. This only creates a proposal for separate human approval after the mission; never represent it as executed. No other node may consume it."
+			agent.Role += " A leaf node may use output_type tool_request for a proposal after mission completion. A node with output_type tool_result proposes a tool for separate human approval during the mission; downstream nodes may depend on its typed tool_result. Never represent proposed actions as executed."
 		}
 		var output string
 		var used int
@@ -499,7 +504,7 @@ func (e *enterprise) advancedJob(ctx context.Context, j enterpriseJob, resolve m
 	}
 	if err == nil {
 		for _, n := range r.Graph.Nodes {
-			if n.RepairOf != "" || strings.HasPrefix(n.ID, "repair-") || (n.OutputType == "tool_request" && !r.Options.Tools) {
+			if n.RepairOf != "" || strings.HasPrefix(n.ID, "repair-") || ((n.OutputType == "tool_request" || n.OutputType == toolResultType) && !r.Options.Tools) {
 				err = errors.New("Reserved planner field")
 				break
 			}
@@ -517,6 +522,7 @@ func (e *enterprise) advancedJob(ctx context.Context, j enterpriseJob, resolve m
 	r.Events = append(r.Events, "planning.validated")
 	if err = e.advancedCheckpoint(ctx, j, "running", ""); err != nil {
 		return
+	}
 	}
 	for ctx.Err() == nil {
 		ready := readyNodes(r.Graph, j.Steps)
@@ -543,7 +549,7 @@ func (e *enterprise) advancedJob(ctx context.Context, j enterpriseJob, resolve m
 			return
 		}
 		// Reserve a bounded wave. The token threshold is checked between waves; provider-side input tokens are not hard-capped.
-		ready = ready[:min(len(ready), r.Options.Parallelism, remaining)]
+		ready = boundedWave(ready,min(len(ready), r.Options.Parallelism, remaining))
 		positions := map[string]int{}
 		for k, s := range j.Steps {
 			positions[s.Node] = k
@@ -587,6 +593,7 @@ func (e *enterprise) advancedJob(ctx context.Context, j enterpriseJob, resolve m
 			}
 			step.Status = "done"
 			step.Output = v.output
+ if v.node.OutputType==toolResultType{step.Status=waitingToolStatus;step.Output=""}
 		}
 		if failed {
 			fail("Node failed or returned an invalid artifact; no automatic replay")
@@ -608,10 +615,15 @@ func (e *enterprise) advancedJob(ctx context.Context, j enterpriseJob, resolve m
 			fail("Replanned graph violated contract")
 			return
 		}
-		if err = e.advancedCheckpoint(ctx, j, "running", ""); err != nil {
-			return
-		}
-	}
+  for _,v:=range results{
+   if v.node.OutputType==toolResultType{
+    r.Events=append(r.Events,"tool.waiting:"+v.node.ID)
+    if err=e.suspendToolMission(ctx,j,v.node,v.output);err!=nil{fail("Unable to persist approved-tool proposal")}
+    return
+   }
+  }
+  if err=e.advancedCheckpoint(ctx,j,"running","");err!=nil{return}
+ }
 }
 func (e *enterprise) clearMemory(ctx context.Context, tx *sql.Tx, i identity) error {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,42003001))", i.company); err != nil {
