@@ -98,3 +98,57 @@ CREATE INDEX IF NOT EXISTS ac_tasks_office_active ON ac_tasks(company_id,status)
 CREATE INDEX IF NOT EXISTS ac_tool_calls_office_active ON ac_tool_calls(company_id,agent_id,status) WHERE status IN ('pending','queued','running');
 CREATE INDEX IF NOT EXISTS ac_agents_office ON ac_agents(company_id,department_id,id) WHERE enabled;
 INSERT INTO ac_schema_version(version) VALUES(4) ON CONFLICT DO NOTHING;
+
+ALTER TABLE ac_tasks ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'mission' CHECK(kind IN ('mission','meeting'));
+CREATE TABLE IF NOT EXISTS ac_org_roles (
+ company_id text NOT NULL REFERENCES ac_companies(id), scope text NOT NULL, agent_id text NOT NULL,
+ PRIMARY KEY(company_id,scope), FOREIGN KEY(company_id,agent_id) REFERENCES ac_agents(company_id,id)
+);
+CREATE TABLE IF NOT EXISTS ac_objectives (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, title text NOT NULL, goal text NOT NULL,
+ target integer NOT NULL CHECK(target BETWEEN 1 AND 1000), created_at timestamptz NOT NULL DEFAULT now(), archived boolean NOT NULL DEFAULT false,
+ PRIMARY KEY(company_id,id)
+);
+CREATE TABLE IF NOT EXISTS ac_knowledge (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, title text NOT NULL, content text NOT NULL,
+ archived boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(company_id,id)
+);
+CREATE TABLE IF NOT EXISTS ac_goal_tasks (
+ company_id text NOT NULL, objective_id text NOT NULL, task_id text NOT NULL,
+ PRIMARY KEY(company_id,task_id), FOREIGN KEY(company_id,objective_id) REFERENCES ac_objectives(company_id,id),
+ FOREIGN KEY(company_id,task_id) REFERENCES ac_tasks(company_id,id)
+);
+CREATE INDEX IF NOT EXISTS ac_goal_tasks_objective ON ac_goal_tasks(company_id,objective_id);
+CREATE TABLE IF NOT EXISTS ac_meetings (
+ company_id text NOT NULL, id text NOT NULL, task_id text NOT NULL, title text NOT NULL, chair_id text NOT NULL,
+ participants jsonb NOT NULL, minutes jsonb, created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,id), UNIQUE(company_id,task_id),
+ FOREIGN KEY(company_id,task_id) REFERENCES ac_tasks(company_id,id),
+ FOREIGN KEY(company_id,chair_id) REFERENCES ac_agents(company_id,id)
+);
+CREATE TABLE IF NOT EXISTS ac_decisions (
+ company_id text NOT NULL, id text NOT NULL, meeting_id text NOT NULL, department_id text NOT NULL, title text NOT NULL, goal text NOT NULL,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','delegated','rejected')), task_id text,
+ PRIMARY KEY(company_id,id), FOREIGN KEY(company_id,meeting_id) REFERENCES ac_meetings(company_id,id),
+ FOREIGN KEY(company_id,department_id) REFERENCES ac_departments(company_id,id),
+ FOREIGN KEY(company_id,task_id) REFERENCES ac_tasks(company_id,id),
+ CHECK((status='delegated')=(task_id IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS ac_schedules (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, created_by text NOT NULL REFERENCES ac_users(id),
+ objective_id text NOT NULL, department_id text NOT NULL, title text NOT NULL, knowledge_ids jsonb NOT NULL,
+ interval_minutes integer NOT NULL CHECK(interval_minutes BETWEEN 60 AND 43200),
+ max_runs integer NOT NULL CHECK(max_runs BETWEEN 1 AND 30), runs integer NOT NULL DEFAULT 0 CHECK(runs>=0 AND runs<=max_runs),
+ auto_queue boolean NOT NULL DEFAULT false, enabled boolean NOT NULL DEFAULT true, next_run timestamptz NOT NULL,
+ reason text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,id), FOREIGN KEY(company_id,objective_id) REFERENCES ac_objectives(company_id,id),
+ FOREIGN KEY(company_id,department_id) REFERENCES ac_departments(company_id,id)
+);
+CREATE INDEX IF NOT EXISTS ac_schedules_due ON ac_schedules(next_run,id) WHERE enabled;
+CREATE TABLE IF NOT EXISTS ac_schedule_runs (
+ company_id text NOT NULL, schedule_id text NOT NULL, scheduled_for timestamptz NOT NULL, task_id text NOT NULL,
+ PRIMARY KEY(company_id,schedule_id,scheduled_for), UNIQUE(company_id,task_id),
+ FOREIGN KEY(company_id,schedule_id) REFERENCES ac_schedules(company_id,id),
+ FOREIGN KEY(company_id,task_id) REFERENCES ac_tasks(company_id,id)
+);
+INSERT INTO ac_schema_version(version) VALUES(5) ON CONFLICT DO NOTHING;
