@@ -93,3 +93,8 @@ CREATE TABLE IF NOT EXISTS ac_artifacts (
  FOREIGN KEY(company_id,call_id) REFERENCES ac_tool_calls(company_id,id)
 );
 INSERT INTO ac_schema_version(version) VALUES(3) ON CONFLICT DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS ac_tasks_office_active ON ac_tasks(company_id,status) WHERE status IN ('awaiting_approval','queued','running');
+CREATE INDEX IF NOT EXISTS ac_tool_calls_office_active ON ac_tool_calls(company_id,agent_id,status) WHERE status IN ('pending','queued','running');
+CREATE INDEX IF NOT EXISTS ac_agents_office ON ac_agents(company_id,department_id,id) WHERE enabled;
+INSERT INTO ac_schema_version(version) VALUES(4) ON CONFLICT DO NOTHING;
