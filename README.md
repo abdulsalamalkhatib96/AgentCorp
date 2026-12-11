@@ -1,4 +1,4 @@
-# AgentCorp HQ — v0.2.0 Enterprise Foundation (development preview)
+# AgentCorp HQ — v0.3.0 Advanced Multi-Agent Engine (development preview)
 
 AgentCorp is a local AI workforce control room. This branch introduces a PostgreSQL-backed enterprise mode while preserving the v0.1 local JSON demo. The office remains an isometric Canvas projection; it is not yet a WebGL-based 3D simulation.
 
@@ -60,4 +60,17 @@ Set AGENTCORP_TEST_DATABASE_URL to a disposable PostgreSQL URL to run enterprise
 
 ## Scope and limitations
 
-This is a development foundation, not an internet-facing enterprise SaaS. Before production: HTTPS and deployment-aware rate limiting, DB RLS defense-in-depth, invitation and recovery workflows, secrets rotation, per-tenant usage/budget enforcement and quotas, paginated histories, migration versioning and upgrade strategy, backup/restore drills, dependency/security audits, full CRUD and multilingual UI, observability, multi-worker operational validation and end-to-end browser tests. Dynamic DAG planning, tools, MCP and 3D expansion remain future phases.
+This is a development foundation, not an internet-facing enterprise SaaS. Before production: HTTPS and deployment-aware rate limiting, DB RLS defense-in-depth, invitation and recovery workflows, secrets rotation, per-tenant usage/budget enforcement and quotas, paginated histories, migration versioning and upgrade strategy, backup/restore drills, dependency/security audits, full CRUD and multilingual UI, observability, multi-worker operational validation and end-to-end browser tests. External tools, MCP and 3D expansion remain future phases.
+
+## Advanced missions (v0.3)
+
+Enterprise mode offers optional dynamic multi-agent workflows. Choose a planner and limits and obtain owner/admin approval before planning. Live OpenAI proposes a goal-specific graph using the approved employee snapshot; demo constructs a deterministic illustrative graph. Invalid graphs fail closed. Legacy missions remain sequential.
+
+- Typed text/report outputs, typed edges, validated acyclic graph, bounded parallel waves. Only declared predecessor results reach each node.
+- Report JSON contains summary, decision (accept/revise), feedback. A revise decision inserts a repair node and rewires downstream dependencies; at most two repairs, no recursive repairs. Unknown outcomes are not replayed.
+- Maximum attempts 2–30 including planning, parallelism 1–4, fixed completion cap 1200 per call, 90s deadline and bounded context bytes. Reported token threshold is checked between waves and may be exceeded by a wave; not a hard token or monetary budget. Unknown usage may be unreported.
+- Opt-in memory reads and stores up to five recent artifacts per tenant/employee, truncated to 1500 bytes. Content may be sent to configured providers. Admins can clear memory; running opted-in jobs may repopulate it. Mission history remains. No semantic search or secret filtering.
+- Mission details display dependency list, usage and replan events. No visual DAG editor yet.
+- Schema version 2 adds advanced state and memory. Stop older workers before upgrading. Existing tasks remain sequential.
+
+Tests use mocked models and PostgreSQL, not real paid API calls. Browser visual E2E remains unverified. External execution, arbitrary goal-wide replanning and general typed collection fan-out are future work.

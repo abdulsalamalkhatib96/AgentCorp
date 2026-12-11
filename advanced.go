@@ -132,6 +132,7 @@ func (e *enterprise) advancedCheckpoint(ctx context.Context,j enterpriseJob,stat
  WHERE company_id=$1 AND id=$2 AND lease_token=$3 AND status='running' AND lease_until>now()`,j.Company,j.ID,j.Lease,status,encodeJSON(j.Steps),encodeJSON(j.Advanced),message)
  if err!=nil{return err};n,err:=res.RowsAffected();if err!=nil{return err};if n!=1{return errors.New("job lease lost")}
  if status=="completed"&&j.Advanced.Options.Memory{
+  if _,err=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(hashtextextended($1,42003001))",j.Company);err!=nil{return err}
   for _,s:=range j.Steps{if s.Status!="done"||s.Output==""{continue}
    if _,err=tx.ExecContext(ctx,"INSERT INTO ac_agent_memory(company_id,agent_id,task_id,node_id,content) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",j.Company,s.Agent,j.ID,s.Node,truncateUTF8(s.Output,1500));err!=nil{return err}
   }
@@ -231,5 +232,6 @@ func (e *enterprise) advancedJob(ctx context.Context,j enterpriseJob,resolve mod
  }
 }
 func (e *enterprise) clearMemory(ctx context.Context,tx *sql.Tx,i identity)error{
+ if _,err:=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(hashtextextended($1,42003001))",i.company);err!=nil{return err}
  _,err:=tx.ExecContext(ctx,"DELETE FROM ac_agent_memory WHERE company_id=$1",i.company);return err
 }
