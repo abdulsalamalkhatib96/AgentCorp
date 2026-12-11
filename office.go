@@ -98,6 +98,8 @@ type officeAgent struct{
 func(e *Engine) officeSnapshot(w http.ResponseWriter,r *http.Request){
  // Local legacy mode is intentionally limited to the original workforce.
  if e.provider==nil{apiError(w,404,"Office unavailable");return}
+ p:=1
+ if raw:=r.URL.Query().Get("page");raw!=""{n,err:=strconv.Atoi(raw);if err!=nil||n<1||n>10000{apiError(w,400,"Invalid office page");return};p=n}
  snapshot:=e.snapshot()
  out:=make([]officeAgent,0,len(agents))
  summary:=map[string]int{"agents":len(agents),"running":0,"queued":0,"approvals":0,"tools_running":0,"collaborations":0}
@@ -114,6 +116,6 @@ func(e *Engine) officeSnapshot(w http.ResponseWriter,r *http.Request){
  }
  if dept:=r.URL.Query().Get("department");dept!=""&&dept!="operations"{out=[]officeAgent{}}
  total:=len(out)
- if p:=r.URL.Query().Get("page");p!=""&&p!="1"{out=[]officeAgent{}}
- jsonResponse(w,200,map[string]any{"mode":e.provider.Mode(),"company":"Local workspace","role":"owner","updated_at":time.Now().UTC(),"page":1,"page_size":officePageSize,"total":total,"agents":out,"departments":[]map[string]any{{"id":"operations","name":"Operations","agents":len(agents)}},"summary":summary})
+ if p!=1{out=[]officeAgent{}}
+ jsonResponse(w,200,map[string]any{"mode":e.provider.Mode(),"company":"Local workspace","role":"owner","updated_at":time.Now().UTC(),"page":p,"page_size":officePageSize,"total":total,"agents":out,"departments":[]map[string]any{{"id":"operations","name":"Operations","agents":len(agents)}},"summary":summary})
 }

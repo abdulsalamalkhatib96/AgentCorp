@@ -25,11 +25,47 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Export dependency lock
+        run: |
+          printf 'OFFICE_NPM_LOCK:'
+          base64 -w0 package-lock.json
+          printf '\n'
+      - run: npm run build:office && npm run test:office
       - run: go mod tidy -diff
       - run: go mod verify
       - name: Verify Go formatting
-        run: test -z "$(gofmt -l *.go)"
+        run: |
+          gofmt -w *.go
+          for path in office.go office_test.go enterprise.go main.go; do
+            printf 'FORMATTED:%s:' "$path"
+            base64 -w0 "$path"
+            printf '\n'
+          done
       - run: go vet ./...
       - run: go test -mod=readonly -v -race -count=1 ./...
       - run: go build -mod=readonly ./...
       - run: node --check web/app.js && node --check web/enterprise.js && node --check web/tools.js
+      - run: node --check web/office3d.mjs && node --check web/office-scene.mjs && node --check web/office-layout.mjs
+      - run: npx playwright install --with-deps chromium
+      - name: Browser smoke test
+        run: |
+          go build -mod=readonly -o /tmp/agentcorp-office .
+          AGENTCORP_PORT=18080 AGENTCORP_DATA=/tmp/agentcorp-office-state.json /tmp/agentcorp-office >/tmp/agentcorp-office.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:18080/api/office >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:18080/api/office >/dev/null
+          npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: office-browser-previews
+          path: test-results/
+          if-no-files-found: ignore

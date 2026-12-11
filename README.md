@@ -1,6 +1,6 @@
-# AgentCorp HQ — v0.4.0 Real Execution & MCP Integrations (development preview)
+# AgentCorp HQ — v0.5.0 Advanced 3D Virtual Office (development preview)
 
-AgentCorp is a local AI workforce control room. This branch introduces a PostgreSQL-backed enterprise mode while preserving the v0.1 local JSON demo. The office remains an isometric Canvas projection; it is not yet a WebGL-based 3D simulation.
+AgentCorp is a local AI workforce control room. This branch introduces a PostgreSQL-backed enterprise mode while preserving the v0.1 local JSON demo. The new 3D headquarters uses Three.js/WebGL 2; the original Canvas office remains available as a fallback.
 
 ## Start enterprise mode
 
@@ -60,7 +60,7 @@ Set AGENTCORP_TEST_DATABASE_URL to a disposable PostgreSQL URL to run enterprise
 
 ## Scope and limitations
 
-This is a development foundation, not an internet-facing enterprise SaaS. Before production: HTTPS and deployment-aware rate limiting, DB RLS defense-in-depth, invitation and recovery workflows, secrets rotation, per-tenant usage/budget enforcement and quotas, paginated histories, migration versioning and upgrade strategy, backup/restore drills, dependency/security audits, full CRUD and multilingual UI, observability, multi-worker operational validation and end-to-end browser tests. 3D expansion and isolated general-purpose execution remain future phases.
+This is a development foundation, not an internet-facing enterprise SaaS. Before production: HTTPS and deployment-aware rate limiting, DB RLS defense-in-depth, invitation and recovery workflows, secrets rotation, per-tenant usage/budget enforcement and quotas, paginated histories, migration versioning and upgrade strategy, backup/restore drills, dependency/security audits, full CRUD and multilingual UI, observability, multi-worker operational validation and end-to-end browser tests. Isolated general-purpose execution remains future work.
 
 ## Advanced missions (v0.3)
 
@@ -94,3 +94,13 @@ Advanced missions may explicitly enable tool proposals. The live planner can cho
 Durable SKIP LOCKED queue, fenced leases, immutable arguments, transactional state/audit, live grant and approver membership rechecks, per-company active queue cap, bounded I/O and timeout. Internal artifact creation and success transition share a transaction. Ambiguous remote outcomes and expired leases are marked unknown; never automatically retried. Remote tools may have side effects even if they report an error. No arbitrary shell, host filesystem, Docker execution or generalized sandbox. No exactly-once guarantee for remote side effects. All external operations require human approval. In-flight revocation cannot undo dispatch; remote schema changes require re-registration/new proposal. No generic rollback or compensation.
 
 Schema version 3 adds tool tables and seeds the built-in catalog for new/existing companies. Stop older instances before upgrade. Local-only development preview: not production-ready. Tests use local mock MCP servers and PostgreSQL, not real third-party credentials or paid models.
+
+## Advanced 3D headquarters (v0.5)
+
+Open /office3d.html from the classic office or enterprise settings. The new renderer uses Three.js r180, local ES modules, WebGL 2, orthographic camera and OrbitControls. It includes procedural low-poly robot avatars with articulated walking limbs, department work pods, desks, review lounge, shared-mission room, and execution hub. Drag/zoom/pan, select an avatar or accessible workforce row, focus/reset camera, switch rendering quality, and filter/page by actual department. Up to 16 enabled agents appear per page, with bounded department selector (100). Room assignments visualize actual server state: running tool, concurrent mission work, planning, waiting for approval, queued, idle. Rooms are symbolic and do not create actual meetings or tool calls. Motion is interpolated, not a physics simulation; no imported character assets or room editor.
+
+Build assets before running Go directly: install Node.js 22+, run npm install (npm ci once the lock is committed), npm run build:office, then go run . The vendor directory is generated and embedded into the Go binary; no CDN or browser network dependency is used. Docker builds the vendor assets in a separate Node stage. If WebGL 2 or the built assets are unavailable, the accessible workforce inspector still works, with a classic Canvas office link. Reduced motion, responsive layout, render cleanup and low-quality setting are supported.
+
+The read-only /api/office projection polls every two seconds while visible. It includes employee/department metadata and bounded aggregated mission/tool activity, but excludes goals, tool arguments/results, provider secrets and agent memory. Existing tenant/RBAC guards apply. Disconnection displays stale data rather than fabricating live activity. A new PostgreSQL schema version 4 adds partial indexes for active-work projection. Existing data is unchanged. SSE/WebSocket push, persistent custom layout, multi-floor navigation, real meeting management and collision-aware pathfinding are future work.
+
+Tests: npm run test:office, go test -race ./..., and npm run test:browser against an instance at localhost:18080 (override AGENTCORP_BROWSER_URL). CI installs Playwright Chromium and collects desktop/mobile screenshots. Browser tests use a live local demo API and fixture-driven activity transitions; PostgreSQL tests exercise actual workflow and tool state, tenant isolation, pagination and data minimization. No paid model calls or external MCP services required.
