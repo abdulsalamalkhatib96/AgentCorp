@@ -289,10 +289,10 @@ func (e *enterprise) toolRoutes(tenant tenantRoute) {
 }
 func (e *enterprise) claimTool(ctx context.Context) (queuedTool, error) {
 	j := queuedTool{Lease: randomID()}
-	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tool_calls WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
+	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tool_calls WHERE status='queued' AND (tool_name<>'workspace.run_python' OR connection_id<>'builtin' OR $2::boolean) ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE ac_tool_calls t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
  FROM candidate c WHERE (t.company_id,t.id)=(c.company_id,c.id)
- RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments`, j.Lease).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args)
+ RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments`, j.Lease,e.sandbox!=nil).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args)
 	return j, err
 }
 func approvedRole(ctx context.Context, q toolQuery, j queuedTool, lock bool) error {
