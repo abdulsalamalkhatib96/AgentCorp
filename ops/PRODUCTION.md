@@ -86,3 +86,7 @@ When model-budget enforcement is enabled, remote MCP dispatches share the same c
 ### Actual sandbox acceptance check
 
 On the dedicated Linux rootless Docker worker with the approved digest-pinned image already pulled, export the existing AGENTCORP_SANDBOX_DOCKER, AGENTCORP_SANDBOX_SOCKET and AGENTCORP_SANDBOX_IMAGE settings and run AGENTCORP_SANDBOX_INTEGRATION=1 go test -run '^TestRootlessSandboxIntegration$' -count=1 -v. This exercises the real container user, capability state, no-new-privileges, root mount, lack of default network route, temp storage, credential isolation, deadline and cleanup. It intentionally skips on ordinary CI. It is not a substitute for an independent container escape/security assessment.
+
+### Scoped workers
+
+Create `agentcorp_tenant_worker NOLOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE` as a role and grant it to the actual runtime account. With scoped reads and `AGENTCORP_RLS_WORKERS=1`, mission and tool checkpoints, meeting completion, scheduled occurrence mutation, tool reconciliation, provider credential reads, agent memory/catalog reads and usage reservations use a transaction-local tenant-restricted role. Identity/password/session, payment administration and credit grants are not accessible to that role. Global claims, expiry sweeps, bootstrap and operator/payment transactions still require the runtime owner. This reduces accidental cross-tenant mutations but is not forced RLS for the entire database or protection from a compromised runtime owner. Stop older workers before enabling.

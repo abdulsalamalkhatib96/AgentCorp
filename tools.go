@@ -116,7 +116,8 @@ func (e *enterprise) proposeTool(ctx context.Context, tx *sql.Tx, i identity, id
 	return err
 }
 func (e *enterprise) toolSpecs(ctx context.Context, company, agent string) ([]toolSpec, error) {
-	rows, err := e.db.QueryContext(ctx, `SELECT g.connection_id,g.tool_name,t.schema FROM ac_tool_grants g
+	tx,err:=e.beginWorkerTx(ctx,company);if err!=nil{return nil,err};defer tx.Rollback()
+ rows, err := tx.QueryContext(ctx, `SELECT g.connection_id,g.tool_name,t.schema FROM ac_tool_grants g
  JOIN ac_agents a ON (a.company_id,a.id)=(g.company_id,g.agent_id)
  JOIN ac_tool_catalog t ON (t.company_id,t.connection_id,t.name)=(g.company_id,g.connection_id,g.tool_name)
  JOIN ac_tool_connections c ON (c.company_id,c.id)=(g.company_id,g.connection_id)
@@ -355,7 +356,7 @@ func finishToolTx(ctx context.Context, tx *sql.Tx, j queuedTool, status, message
 	return audit(ctx, tx, identity{company: j.Company}, "tool."+status, j.ID)
 }
 func (e *enterprise) finishTool(ctx context.Context, j queuedTool, status, message string, result json.RawMessage) error {
-	tx, err := e.db.BeginTx(ctx, nil)
+ tx, err := e.beginWorkerTx(ctx,j.Company)
 	if err != nil {
 		return err
 	}
@@ -366,7 +367,7 @@ func (e *enterprise) finishTool(ctx context.Context, j queuedTool, status, messa
 	return tx.Commit()
 }
 func (e *enterprise) executeBuiltin(ctx context.Context, j queuedTool) error {
-	tx, err := e.db.BeginTx(ctx, nil)
+ tx, err := e.beginWorkerTx(ctx,j.Company)
 	if err != nil {
 		return err
 	}
@@ -400,7 +401,7 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 	}
 	call, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
-	a, err := e.checkDispatch(call, e.db, j, false)
+	a, err := e.scopedDispatch(call,j)
 	if err != nil {
 		done("failed", "Authorization or tool contract no longer valid", nil)
 		return
@@ -448,7 +449,7 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 		return
 	}
 	// Recheck live permission immediately before dispatch. A revocation cannot undo an already-dispatched request.
-	if _, err = e.checkDispatch(call, e.db, j, false); err != nil || configuredMCP()[a.alias] != a.endpoint {
+	if _, err = e.scopedDispatch(call,j); err != nil || configuredMCP()[a.alias] != a.endpoint {
 		done("failed", "Tool permission revoked before dispatch", nil)
 		return
 	}

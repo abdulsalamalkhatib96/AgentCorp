@@ -105,7 +105,7 @@ func(e *enterprise) executeSandbox(ctx context.Context,j queuedTool)(json.RawMes
  if e.sandbox==nil{return nil,reject(409,"Sandbox worker not configured")}
  var args struct{Code string}
  if err:=decodeStrict(j.Args,&args);err!=nil{return nil,err}
- if _,err:=e.checkDispatch(ctx,e.db,j,false);err!=nil{return nil,err}
+ if _,err:=e.scopedDispatch(ctx,j);err!=nil{return nil,err}
  credit:=""
  if e.deploy.credits{var err error;credit,err=e.reserveCredit(ctx,j.Company,"sandbox",j.ID);if err!=nil{return nil,err}}
  out,err:=e.sandbox.Run(ctx,j.ID,args.Code)

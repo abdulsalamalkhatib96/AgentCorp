@@ -32,7 +32,7 @@ func migrateToolResume(ctx context.Context,tx *sql.Tx)error{
 func(e *enterprise) suspendToolMission(ctx context.Context,j enterpriseJob,node graphNode,proposal string)error{
  var request toolRequest
  if err:=decodeStrict([]byte(proposal),&request);err!=nil{return err}
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ tx,err:=e.beginWorkerTx(ctx,j.Company);if err!=nil{return err};defer tx.Rollback()
  res,err:=tx.ExecContext(ctx,`UPDATE ac_tasks SET status='waiting_tools',steps=$4::jsonb,advanced=$5::jsonb,updated_at=now(),lease_token=NULL,lease_until=NULL
  WHERE company_id=$1 AND id=$2 AND lease_token=$3 AND status='running' AND lease_until>now()`,j.Company,j.ID,j.Lease,encodeJSON(j.Steps),encodeJSON(j.Advanced))
  if err!=nil{return err};n,err:=res.RowsAffected();if err!=nil{return err};if n!=1{return errors.New("Mission lease lost")}
@@ -55,6 +55,7 @@ func(e *enterprise) resumeToolMission(ctx context.Context)(bool,error){
  AND EXISTS(SELECT 1 FROM jsonb_array_elements(t.steps) s WHERE s->>'node'=c.node_id AND s->>'status'='waiting_tool')
  ORDER BY t.updated_at,t.id FOR UPDATE OF t SKIP LOCKED LIMIT 1`).Scan(&company,&id,&stepsRaw,&advancedRaw,&node,&callID,&status,&result)
  if errors.Is(err,sql.ErrNoRows){return false,nil};if err!=nil{return false,err}
+ if err=e.adoptWorker(ctx,tx,company);err!=nil{return false,err}
  var steps []Step;var run advancedRun
  if json.Unmarshal(stepsRaw,&steps)!=nil||json.Unmarshal(advancedRaw,&run)!=nil{return false,errors.New("Invalid suspended workflow")}
  index:=-1;waiting:=0
