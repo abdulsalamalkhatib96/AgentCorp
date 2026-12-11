@@ -253,7 +253,7 @@ func addRepair(g *graphPlan, n graphNode, report reportArtifact, count int) erro
 	return nil
 }
 func (e *enterprise) advancedCheckpoint(ctx context.Context, j enterpriseJob, status, message string) error {
-	tx, err := e.db.BeginTx(ctx, nil)
+ tx, err := e.beginWorkerTx(ctx,j.Company)
 	if err != nil {
 		return err
 	}
@@ -311,7 +311,8 @@ func truncateUTF8(s string, n int) string {
 	return s
 }
 func (e *enterprise) memory(ctx context.Context, company, agent string) ([]string, error) {
-	rows, err := e.db.QueryContext(ctx, "SELECT content FROM ac_agent_memory WHERE company_id=$1 AND agent_id=$2 ORDER BY created_at DESC,task_id DESC,node_id DESC LIMIT 5", company, agent)
+	tx,err:=e.beginWorkerTx(ctx,company);if err!=nil{return nil,err};defer tx.Rollback()
+ rows, err := tx.QueryContext(ctx, "SELECT content FROM ac_agent_memory WHERE company_id=$1 AND agent_id=$2 ORDER BY created_at DESC,task_id DESC,node_id DESC LIMIT 5", company, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +406,7 @@ func (e *enterprise) runNode(ctx context.Context, j enterpriseJob, n graphNode, 
 	if result.err == nil && (n.OutputType == "tool_request" || n.OutputType == toolResultType) {
 		var req toolRequest
 		_ = decodeStrict([]byte(result.output), &req)
-		access, err := accessTool(call, e.db, j.Company, agent.ID, req.ConnectionID, req.Tool, false)
+		access, err := e.scopedToolMetadata(call,j.Company,agent.ID,req.ConnectionID,req.Tool)
 		if err == nil {
 			var schema *toolSchema
 			schema, _, err = parseToolSchema(access.schema)

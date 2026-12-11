@@ -49,7 +49,7 @@ async function refresh(){
   renderCallOptions();renderCompOptions();
   const excluded=new Set(compensations.flatMap(c=>[c.original_id,c.inverse_id]));
   $('comp-original').replaceChildren(...workspace.calls.filter(c=>c.status==='succeeded'&&!excluded.has(c.id)).map(c=>option(c.id,c.tool_name+' · '+c.id.slice(0,12))));
-  fill('compensations',compensations.map(c=>entry(c.status,'Original '+c.original_id.slice(0,12)+' · inverse '+c.inverse_id.slice(0,12))));
+  fill('compensations',compensations.map(c=>entry(c.status,'Original '+c.original_id.slice(0,12)+' · inverse '+c.inverse_id.slice(0,12)+(c.saga_task_id?' · saga '+c.saga_task_id.slice(0,12)+' · position '+c.saga_position:''))));
   fill('calls',workspace.calls.map(c=>{const d=entry(c.tool_name,c.status+' · '+name(c.agent_id)+' · '+connectionName(c.connection_id));if(c.task_id)d.append(el('p','Mission '+c.task_id+' / '+c.node_id));d.append(el('small','Exact arguments'),pre(c.arguments));if(c.error)d.append(el('p',c.error));if(c.result!==null&&c.result!==undefined)d.append(el('small','Result'),pre(c.result));if(c.status==='pending')d.append(btn('Approve exact call',async()=>{if(confirm('Approve the exact tool call and arguments shown? This may have real external effects.'))await api(base+'/calls/'+c.id+'/approve',{})}));if(['pending','queued'].includes(c.status))d.append(btn('Reject',()=>api(base+'/calls/'+c.id+'/reject',{})));return d}));
   fill('artifacts',workspace.artifacts.map(a=>{const d=entry(a.name,new Date(a.created_at).toLocaleString());d.append(pre(a.content));return d}));
  }catch(e){notice(e.message)}finally{busy=false;$('workspace').inert=false}
@@ -59,6 +59,7 @@ submit('connection-form',async()=>{const f=$('connection-form');try{await api(ba
 submit('grant-form',async()=>{const [connection,tool]=JSON.parse($('grant-tool').value);await api(base+'/grants',{AgentID:$('grant-agent').value,ConnectionID:connection,Tool:tool,Enabled:true})});
 submit('call-form',async()=>{const [connection,tool]=JSON.parse($('call-tool').value);await api(base+'/calls',{agent_id:$('call-agent').value,request:{connection_id:connection,tool,arguments:JSON.parse($('args').value)}});$('args').value='{}'});
 submit('compensation-form',async()=>{const [connection,tool]=JSON.parse($('comp-tool').value);await api(base+'/compensations/'+$('comp-original').value,{agent_id:$('comp-agent').value,request:{connection_id:connection,tool,arguments:JSON.parse($('comp-args').value)}});$('comp-args').value='{}'});
+submit('saga-form',async()=>{const inverses=JSON.parse($('saga-inverses').value);if(!Array.isArray(inverses))throw Error('Expected inverse array');await api(base+'/compensations/mission/'+encodeURIComponent($('saga-task').value.trim()),{inverses});$('saga-inverses').value='[]'});
 $('comp-agent').onchange=renderCompOptions;
 $('call-agent').onchange=renderCallOptions;$('call-tool').onchange=renderSchema;$('refresh').onclick=refresh;
 if(!company)location.replace('/enterprise.html');else refresh();

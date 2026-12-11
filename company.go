@@ -179,7 +179,8 @@ func validateMinutes(raw string,departments map[string]bool)(meetingMinutes,erro
  if m.Decisions==nil{m.Decisions=[]meetingAction{}};return m,nil
 }
 func(e *enterprise) meetingDepartments(ctx context.Context,company string)(map[string]bool,[]map[string]string,error){
- rows,err:=e.db.QueryContext(ctx,`SELECT d.id,d.name FROM ac_departments d JOIN ac_org_roles r ON (r.company_id,r.scope)=(d.company_id,d.id)
+ tx,err:=e.beginWorkerTx(ctx,company);if err!=nil{return nil,nil,err};defer tx.Rollback()
+ rows,err:=tx.QueryContext(ctx,`SELECT d.id,d.name FROM ac_departments d JOIN ac_org_roles r ON (r.company_id,r.scope)=(d.company_id,d.id)
  JOIN ac_agents a ON (a.company_id,a.id)=(r.company_id,r.agent_id)
  WHERE d.company_id=$1 AND a.enabled AND a.department_id=d.id ORDER BY d.id LIMIT 100`,company)
  if err!=nil{return nil,nil,err};defer rows.Close()
@@ -187,7 +188,7 @@ func(e *enterprise) meetingDepartments(ctx context.Context,company string)(map[s
  for rows.Next(){var id,name string;if err=rows.Scan(&id,&name);err!=nil{return nil,nil,err};allowed[id]=true;out=append(out,map[string]string{"id":id,"name":name})};return allowed,out,rows.Err()
 }
 func(e *enterprise) finishMeeting(ctx context.Context,j enterpriseJob,m meetingMinutes)error{
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ tx,err:=e.beginWorkerTx(ctx,j.Company);if err!=nil{return err};defer tx.Rollback()
  var id string
  if err=tx.QueryRowContext(ctx,"SELECT id FROM ac_meetings WHERE company_id=$1 AND task_id=$2 FOR UPDATE",j.Company,j.ID).Scan(&id);err!=nil{return err}
  res,err:=tx.ExecContext(ctx,`UPDATE ac_tasks SET status='completed',steps=$4::jsonb,error='',updated_at=now(),lease_token=NULL,lease_until=NULL
@@ -280,6 +281,7 @@ func(e *enterprise) tickSchedule(ctx context.Context)(bool,error){
  err=tx.QueryRowContext(ctx,`SELECT company_id,id,created_by,objective_id,department_id,knowledge_ids,next_run,interval_minutes,runs,max_runs,auto_queue
  FROM ac_schedules WHERE enabled AND next_run<=now() AND runs<max_runs ORDER BY next_run,id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&i.company,&id,&i.user,&objective,&dept,&ids,&due,&minutes,&runs,&max,&auto)
  if errors.Is(err,sql.ErrNoRows){return false,nil};if err!=nil{return false,err}
+ if err=e.adoptWorker(ctx,tx,i.company);err!=nil{return false,err}
  pause:=func(reason string)(bool,error){
   if _,err:=tx.ExecContext(ctx,"UPDATE ac_schedules SET enabled=false,reason=$3 WHERE company_id=$1 AND id=$2",i.company,id,reason);err!=nil{return false,err}
   if err:=audit(ctx,tx,identity{company:i.company},"schedule.paused",id);err!=nil{return false,err};return true,tx.Commit()

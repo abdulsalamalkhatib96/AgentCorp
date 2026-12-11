@@ -32,10 +32,11 @@ func(e *enterprise) proposeCompensation(w http.ResponseWriter,r *http.Request,i 
  })
 }
 func(e *enterprise) compensationRoutes(tenant tenantRoute){
+ tenant("POST /api/enterprise/tools/compensations/mission/{id}","manage",e.proposeSaga)
  tenant("POST /api/enterprise/tools/compensations/{id}","manage",e.proposeCompensation)
  tenant("GET /api/enterprise/tools/compensations","manage",func(w http.ResponseWriter,r *http.Request,i identity)error{
   return e.read(r.Context(),w,`SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY created_at DESC),'[]') FROM (
- SELECT c.original_id,c.inverse_id,c.created_at,t.status FROM ac_compensations c JOIN ac_tool_calls t ON (t.company_id,t.id)=(c.company_id,c.inverse_id)
+ SELECT c.original_id,c.inverse_id,c.created_at,c.saga_task_id,c.saga_position,t.status FROM ac_compensations c JOIN ac_tool_calls t ON (t.company_id,t.id)=(c.company_id,c.inverse_id)
  WHERE c.company_id=$1 ORDER BY c.created_at DESC LIMIT 100) x`,i.company)
  })
 }

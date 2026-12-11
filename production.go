@@ -19,7 +19,7 @@ import (
 
 type deployment struct{
  origin,host,cert,key,process,opsToken string
- credits,rls,rate,rlsWrites,modelBudget bool
+ credits,rls,rate,rlsWrites,rlsWorkers,modelBudget bool
  modelRates map[string]modelRateCeiling
  mcpRates map[string]map[string]int64
  stripeSecret string
@@ -28,6 +28,8 @@ type deployment struct{
 func deploymentFromEnv(dsn string)(deployment,error){
  d:=deployment{origin:os.Getenv("AGENTCORP_PUBLIC_ORIGIN"),cert:os.Getenv("AGENTCORP_TLS_CERT"),key:os.Getenv("AGENTCORP_TLS_KEY"),process:os.Getenv("AGENTCORP_PROCESS"),opsToken:os.Getenv("AGENTCORP_OPS_TOKEN"),
  credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1",modelBudget:os.Getenv("AGENTCORP_ENFORCE_MODEL_BUDGET")=="1"}
+ d.rlsWorkers=os.Getenv("AGENTCORP_RLS_WORKERS")=="1"
+ if d.rlsWorkers&&!d.rls{return d,errors.New("Scoped workers require scoped reads")}
  d.stripeSecret=os.Getenv("AGENTCORP_STRIPE_WEBHOOK_SECRET");d.stripeLive=os.Getenv("AGENTCORP_STRIPE_LIVE")=="1"
  if d.stripeSecret!=""{if !strings.HasPrefix(d.stripeSecret,"whsec_")||len(d.stripeSecret)<20||!d.credits{return d,errors.New("Stripe webhook requires signing secret and credit enforcement")};if d.stripeLive&&d.origin==""{return d,errors.New("Live Stripe requires explicit TLS origin")}}
  if d.modelBudget{if !d.credits{return d,errors.New("Model budget requires credit enforcement")};var err error;d.modelRates,err=loadRateCeilings();if err!=nil{return d,err};d.mcpRates,err=loadMCPCeilings();if err!=nil{return d,err}}
@@ -152,7 +154,7 @@ func(e *enterprise) opsRoutes(m *http.ServeMux){
  m.HandleFunc("GET /readyz",func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Cache-Control","no-store");ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second);defer cancel()
   if e.db.PingContext(ctx)!=nil{apiError(w,503,"Not ready");return}
-  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=11)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
+  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=12)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
   jsonResponse(w,200,map[string]string{"status":"ready"})
  })
  m.HandleFunc("GET /ops/metrics",func(w http.ResponseWriter,r *http.Request){
@@ -179,7 +181,7 @@ func(e *enterprise) maintenanceWorker(ctx context.Context){
 var errCredits=errors.New("Execution credits unavailable or entitlement inactive")
 func(e *enterprise) reserveCredit(ctx context.Context,company,kind,reference string)(string,error){return e.reservePricedCredit(ctx,company,kind,reference,0)}
 func(e *enterprise) reservePricedCredit(ctx context.Context,company,kind,reference string,cost int64)(string,error){
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return "",err};defer tx.Rollback()
+ tx,err:=e.beginWorkerTx(ctx,company);if err!=nil{return "",err};defer tx.Rollback()
  var left int64
  err=tx.QueryRowContext(ctx,"UPDATE ac_entitlements SET credits=credits-1,updated_at=now() WHERE company_id=$1 AND status='active' AND valid_until>now() AND credits>0 RETURNING credits",company).Scan(&left)
  if errors.Is(err,sql.ErrNoRows){return "",errCredits};if err!=nil{return "",err}
@@ -191,7 +193,8 @@ func(e *enterprise) reservePricedCredit(ctx context.Context,company,kind,referen
 func(e *enterprise) settleCredit(ctx context.Context,company,id string,success bool,tokens int){
  if id==""{return};status:="uncertain";if success{status="succeeded"};if tokens<0||tokens>1000000{tokens=0}
  call,cancel:=context.WithTimeout(context.WithoutCancel(ctx),5*time.Second);defer cancel()
- _,_=e.db.ExecContext(call,"UPDATE ac_usage_ledger SET status=$3,reported_tokens=$4 WHERE company_id=$1 AND id=$2 AND status='reserved'",company,id,status,tokens)
+ tx,err:=e.beginWorkerTx(call,company);if err!=nil{return};defer tx.Rollback()
+ if _,err=tx.ExecContext(call,"UPDATE ac_usage_ledger SET status=$3,reported_tokens=$4 WHERE company_id=$1 AND id=$2 AND status='reserved'",company,id,status,tokens);err==nil{_ = tx.Commit()}
 }
 type meteredProvider struct{Provider;e *enterprise;company,provider,model string}
 func(p meteredProvider)Run(ctx context.Context,a Agent,goal string,prior []Step)(string,int,error){

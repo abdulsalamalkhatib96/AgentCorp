@@ -156,6 +156,7 @@ func (e *enterprise) migrate(ctx context.Context) error {
 	}
 	if err=migrateToolResume(ctx,tx);err!=nil{return err}
  if err=migrateSecureExecution(ctx,tx);err!=nil{return err}
+ if err=migrateSaga(ctx,tx);err!=nil{return err}
  if err = seedBuiltin(ctx, tx, ""); err != nil {
 		return err
 	}
@@ -825,7 +826,7 @@ func (e *enterprise) claim(ctx context.Context) (enterpriseJob, error) {
 	return j, err
 }
 func (e *enterprise) checkpoint(ctx context.Context, j enterpriseJob, status, message string) error {
-	tx, err := e.db.BeginTx(ctx, nil)
+ tx, err := e.beginWorkerTx(ctx,j.Company)
 	if err != nil {
 		return err
 	}
@@ -864,7 +865,8 @@ func (e *enterprise) provider(ctx context.Context, company, id string) (Provider
 	}
 	var model string
 	var encrypted []byte
-	if err := e.db.QueryRowContext(ctx, "SELECT model,encrypted_key FROM ac_providers WHERE company_id=$1 AND id=$2", company, id).Scan(&model, &encrypted); err != nil {
+	tx,err:=e.beginWorkerTx(ctx,company);if err!=nil{return nil,err};defer tx.Rollback()
+ if err := tx.QueryRowContext(ctx, "SELECT model,encrypted_key FROM ac_providers WHERE company_id=$1 AND id=$2", company, id).Scan(&model, &encrypted); err != nil {
 		return nil, err
 	}
 	key, err := e.decrypt(company, id, encrypted)
@@ -956,6 +958,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
  }
  if deploy.rls{if err=e.installTenantReadPolicies(start);err!=nil{return err}}
  if deploy.rlsWrites{if err=e.installTenantWritePolicies(start);err!=nil{return err}}
+ if deploy.rlsWorkers{if err=e.installTenantWorkerPolicies(start);err!=nil{return err}}
 	if err = e.bootstrap(start, os.Getenv("AGENTCORP_BOOTSTRAP_EMAIL"), os.Getenv("AGENTCORP_BOOTSTRAP_PASSWORD")); err != nil {
 		return err
 	}

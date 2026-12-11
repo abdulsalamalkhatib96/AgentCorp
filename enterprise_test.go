@@ -70,9 +70,10 @@ func testEnterprise(t *testing.T) *enterprise {
 		t.Fatal(err)
 	}
 	if err = e.bootstrap(ctx, "other@example.test", "other-secret-123"); err != nil {
-		t.Fatal(err)
-	}
-	return e
+ t.Fatal(err)
+ }
+ if os.Getenv("AGENTCORP_TEST_SCOPED_WORKERS")=="1"{enableWorkerScope(t,e,ctx)}
+ return e
 }
 
 type enterpriseClient struct {
