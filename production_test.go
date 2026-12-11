@@ -98,12 +98,15 @@ func TestProductionSharedRateAndTransport(t *testing.T){
  expect(t,call("POST","https://office.example.test/api/auth/login",e.deploy.origin,""),429)
 }
 func TestProductionConfigurationFailClosed(t *testing.T){
- for _,key:=range []string{"AGENTCORP_PUBLIC_ORIGIN","AGENTCORP_TLS_CERT","AGENTCORP_TLS_KEY","AGENTCORP_PROCESS","AGENTCORP_OPS_TOKEN","AGENTCORP_ENFORCE_CREDITS","AGENTCORP_RLS_READS","AGENTCORP_SHARED_RATE_LIMIT"}{t.Setenv(key,"")}
+ for _,key:=range []string{"AGENTCORP_PUBLIC_ORIGIN","AGENTCORP_TLS_CERT","AGENTCORP_TLS_KEY","AGENTCORP_PROCESS","AGENTCORP_OPS_TOKEN","AGENTCORP_ENFORCE_CREDITS","AGENTCORP_RLS_READS","AGENTCORP_SHARED_RATE_LIMIT","AGENTCORP_RLS_WRITES","AGENTCORP_RLS_WORKERS","AGENTCORP_RLS_RUNTIME","AGENTCORP_ENFORCE_MODEL_BUDGET","AGENTCORP_MODEL_RATE_CEILINGS","AGENTCORP_MCP_COST_CEILINGS","AGENTCORP_STRIPE_WEBHOOK_SECRET","AGENTCORP_STRIPE_LIVE"}{t.Setenv(key,"")}
  if _,err:=deploymentFromEnv("postgres://localhost/db?sslmode=disable");err!=nil{t.Fatal(err)}
  t.Setenv("AGENTCORP_PUBLIC_ORIGIN","http://example.test");if _,err:=deploymentFromEnv("postgres://localhost/db?sslmode=verify-full");err==nil{t.Fatal("insecure public origin accepted")}
  t.Setenv("AGENTCORP_PUBLIC_ORIGIN","https://example.test");t.Setenv("AGENTCORP_TLS_CERT","cert");t.Setenv("AGENTCORP_TLS_KEY","key")
  if _,err:=deploymentFromEnv("postgres://localhost/db?sslmode=verify-full");err==nil{t.Fatal("missing safety flags accepted")}
  t.Setenv("AGENTCORP_ENFORCE_CREDITS","1");t.Setenv("AGENTCORP_RLS_READS","1");t.Setenv("AGENTCORP_SHARED_RATE_LIMIT","1")
+ if _,err:=deploymentFromEnv("postgres://localhost/db?sslmode=verify-full");err==nil{t.Fatal("incomplete scoped roles accepted")}
+ t.Setenv("AGENTCORP_RLS_WRITES","1");t.Setenv("AGENTCORP_RLS_WORKERS","1");t.Setenv("AGENTCORP_RLS_RUNTIME","1");t.Setenv("AGENTCORP_ENFORCE_MODEL_BUDGET","1")
+ t.Setenv("AGENTCORP_MODEL_RATE_CEILINGS",`{"test-model":{"max_input_tokens":100000,"input_microusd_per_million":1000000,"output_microusd_per_million":2000000}}`)
  if _,err:=deploymentFromEnv("postgres://localhost/db?sslmode=disable");err==nil{t.Fatal("insecure DB accepted")}
  if d,err:=deploymentFromEnv("postgres://localhost/db?sslmode=verify-full");err!=nil||d.host!="example.test"{t.Fatalf("valid TLS config: %+v %v",d,err)}
 }

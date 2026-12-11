@@ -44,7 +44,7 @@ func deploymentFromEnv(dsn string)(deployment,error){
   if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.User!=nil||u.Path!=""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.Opaque!=""||u.Host!=strings.ToLower(u.Host){return d,errors.New("Public origin must be canonical HTTPS origin without trailing slash")}
   d.host=u.Host
   if d.process!="worker"&&(d.cert==""||d.key==""){return d,errors.New("Direct TLS certificate and key required")}
-  if !d.credits||!d.rls||!d.rate{return d,errors.New("TLS candidate requires credit enforcement, scoped reads and shared rate limits")}
+  if !d.credits||!d.rls||!d.rate||!d.rlsWrites||!d.rlsWorkers||!d.rlsRuntime||!d.modelBudget{return d,errors.New("TLS candidate requires all scoped roles, credit/cost enforcement and shared rate limits")}
   db,err:=url.Parse(dsn);if err!=nil||(db.Scheme!="postgres"&&db.Scheme!="postgresql")||db.Query().Get("sslmode")!="verify-full"{return d,errors.New("TLS candidate requires PostgreSQL sslmode=verify-full")}
  }
  return d,nil
