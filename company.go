@@ -113,6 +113,7 @@ func (e *enterprise) delegateObjective(w http.ResponseWriter,r *http.Request,i i
  if !companyID(in.ObjectiveID){return reject(400,"Objective required")}
  ctx:=r.Context();tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
  if err=lockCompanyActor(ctx,tx,i,"manage");err!=nil{return err}
+ if e.deploy.rlsWrites{if err=adoptTenantWriter(ctx,tx,i);err!=nil{return err}}
  if err=orgLock(ctx,tx,i.company);err!=nil{return err}
  id,err:=insertCompanyMission(ctx,tx,i,"",in.DepartmentID,in.ObjectiveID,in.KnowledgeIDs,false);if err!=nil{return err}
  if err=tx.Commit();err!=nil{return err};jsonResponse(w,201,map[string]string{"id":id});return nil

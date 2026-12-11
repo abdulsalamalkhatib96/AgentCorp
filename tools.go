@@ -56,8 +56,15 @@ func (e *enterprise) clientFor(endpoint, token string) *mcpClient {
 	return &mcpClient{endpoint: endpoint, token: token, http: secureMCPClient()}
 }
 func accessTool(ctx context.Context, q toolQuery, company, agent, connection, name string, lock bool) (toolAccess, error) {
+ return selectToolAccess(ctx,q,company,agent,connection,name,lock,true)
+}
+func accessToolMetadata(ctx context.Context, q toolQuery, company, agent, connection, name string, lock bool) (toolAccess,error){
+ return selectToolAccess(ctx,q,company,agent,connection,name,lock,false)
+}
+func selectToolAccess(ctx context.Context, q toolQuery, company, agent, connection, name string, lock, secret bool) (toolAccess, error) {
 	var a toolAccess
-	query := `SELECT c.kind,c.alias,c.endpoint,c.encrypted_token,t.schema,t.schema_hash
+	credential:="NULL::bytea";if secret{credential="c.encrypted_token"}
+ query := `SELECT c.kind,c.alias,c.endpoint,`+credential+`,t.schema,t.schema_hash
  FROM ac_tool_grants g JOIN ac_agents a ON (a.company_id,a.id)=(g.company_id,g.agent_id)
  JOIN ac_tool_catalog t ON (t.company_id,t.connection_id,t.name)=(g.company_id,g.connection_id,g.tool_name)
  JOIN ac_tool_connections c ON (c.company_id,c.id)=(g.company_id,g.connection_id)
@@ -81,7 +88,7 @@ func (e *enterprise) proposeTool(ctx context.Context, tx *sql.Tx, i identity, id
 	if err := validateRequest(r); err != nil {
 		return err
 	}
-	a, err := accessTool(ctx, tx, i.company, agent, r.ConnectionID, r.Tool, true)
+	a, err := accessToolMetadata(ctx, tx, i.company, agent, r.ConnectionID, r.Tool, true)
 	if err != nil {
 		return err
 	}
@@ -224,7 +231,7 @@ func (e *enterprise) toolAction(w http.ResponseWriter, r *http.Request, i identi
 		if action != "approve" || status != "pending" {
 			return reject(409, "Invalid tool call state")
 		}
-		a, err := accessTool(ctx, tx, i.company, agent, connection, name, true)
+		a, err := accessToolMetadata(ctx, tx, i.company, agent, connection, name, true)
 		if err != nil {
 			return err
 		}
