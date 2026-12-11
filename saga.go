@@ -16,7 +16,7 @@ func migrateSaga(ctx context.Context,tx *sql.Tx)error{
   "ALTER TABLE ac_compensations ADD CONSTRAINT ac_compensation_saga_position CHECK ((saga_task_id IS NULL AND saga_position IS NULL) OR (saga_task_id IS NOT NULL AND saga_position BETWEEN 1 AND 24 AND saga_position IS NOT NULL))",
   "CREATE UNIQUE INDEX ac_compensation_saga_order ON ac_compensations(company_id,saga_task_id,saga_position) WHERE saga_task_id IS NOT NULL",
   "INSERT INTO ac_schema_version(version) VALUES(12)",
- }{if _,err=tx.ExecContext(ctx,stmt);err!=nil{return err}}
+ }{if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return err}}
  return nil
 }
 type sagaInverse struct{
