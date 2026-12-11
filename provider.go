@@ -23,7 +23,7 @@ func (DemoProvider) Run(ctx context.Context, a Agent, goal string, previous []St
 	case <-time.After(700 * time.Millisecond):
 	}
 	templates := map[string]string{"ceo": "Define scope, acceptance criteria and delivery milestones for: ", "research": "Identify assumptions, missing requirements and evidence needed for: ", "engineer": "Propose a minimal implementation, interfaces and verification steps for: ", "review": "Check the proposed deliverables, unresolved risks and acceptance criteria for: "}
-	return "DEMO — scripted example, not AI analysis.\n" + templates[a.ID] + goal, 0, nil
+	return "DEMO — scripted example, not AI analysis.\n" + func() string { if s := templates[a.ID]; s != "" { return s }; return "Illustrative " + a.Role + " response for: " }() + goal, 0, nil
 }
 
 type OpenAIProvider struct {

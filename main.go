@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -385,6 +386,12 @@ func (e *Engine) handler() http.Handler {
 	})
 }
 func main() {
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := runEnterprise(ctx, dsn); err != nil { log.Fatal(err) }
+		return
+	}
 	path := os.Getenv("AGENTCORP_DATA")
 	if path == "" {
 		path = "data/state.json"
