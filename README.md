@@ -128,3 +128,5 @@ Cancellation of a waiting mission is allowed only while its tool is still pendin
 ## Secure execution candidate (RC.3)
 
 Adds the opt-in rootless Python sandbox tool and explicitly linked compensating operations using the existing approval/queue model. See ops/PRODUCTION.md for prerequisites and security limits. The default local deployment never accesses Docker. Real sandbox host verification and generalized saga compensation remain release gates.
+
+Stripe subscription reconciliation is optional and operator-configured. Hosted payment and subscriptions are handled by Stripe; the application only verifies signed webhook events and applies matching paid periods or cancellation. See the operations guide for its narrow supported contract. No Stripe keys or account were configured.

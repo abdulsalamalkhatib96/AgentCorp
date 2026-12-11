@@ -169,6 +169,7 @@ func(e *enterprise) maintenanceWorker(ctx context.Context){
   call,cancel:=context.WithTimeout(ctx,10*time.Second)
   _,_=e.db.ExecContext(call,"DELETE FROM ac_rate_windows WHERE bucket<floor(extract(epoch FROM now())/60)::bigint-5")
   _,_=e.db.ExecContext(call,"DELETE FROM ac_sessions WHERE expires_at<=now()")
+  _,_=e.db.ExecContext(call,"UPDATE ac_usage_ledger SET status='uncertain' WHERE status='reserved' AND created_at<now()-interval '15 minutes'")
   cancel()
   select{case <-ctx.Done():return;case <-ticker.C:}
  }

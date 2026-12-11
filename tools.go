@@ -399,7 +399,7 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 	}
 	if a.kind=="builtin"&&j.Name==sandboxTool{
   result,err:=e.executeSandbox(call,j)
-  if err!=nil{done("unknown","Sandbox failed or cleanup uncertain; inspect worker before retrying",nil);return}
+  if err!=nil{if errors.Is(err,errCredits){done("failed","Execution credits unavailable",nil)}else{done("unknown","Sandbox failed or cleanup uncertain; inspect worker before retrying",nil)};return}
   done("succeeded","",result);return
  }
  if a.kind == "builtin" {

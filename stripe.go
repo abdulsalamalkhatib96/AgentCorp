@@ -113,6 +113,7 @@ func(e *enterprise) stripeApply(ctx context.Context,v stripeEvent)error{
  start,end:=time.Unix(l.Period.Start,0).UTC(),time.Unix(l.Period.End,0).UTC()
  // Do not grant retroactive or overlapping service periods. No catch-up credit.
  if !end.After(time.Now())||start.Before(paidThrough){return tx.Commit()}
+ if start.After(time.Now().Add(366*24*time.Hour)){return reject(422,"Invoice period requires manual reconciliation")}
  res,err:=tx.ExecContext(ctx,`INSERT INTO ac_stripe_invoices(invoice_id,subscription_id,event_id,period_start,period_end)
  VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,invoice.ID,subscription,v.ID,start,end)
  if err!=nil{return err};n,err:=res.RowsAffected();if err!=nil{return err};if n==0{return tx.Commit()}

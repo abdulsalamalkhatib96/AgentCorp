@@ -102,7 +102,7 @@ func seedSandbox(ctx context.Context,tx *sql.Tx,company string)error{
  return err
 }
 func(e *enterprise) executeSandbox(ctx context.Context,j queuedTool)(json.RawMessage,error){
- if e.sandbox==nil{return nil,errors.New("Sandbox worker not configured")}
+ if e.sandbox==nil{return nil,reject(409,"Sandbox worker not configured")}
  var args struct{Code string}
  if err:=decodeStrict(j.Args,&args);err!=nil{return nil,err}
  if _,err:=e.checkDispatch(ctx,e.db,j,false);err!=nil{return nil,err}
