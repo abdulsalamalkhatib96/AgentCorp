@@ -15,6 +15,7 @@ function rows(id,items,format,controls){const p=$(id);p.replaceChildren();if(!it
 function showLogin(){generation++;active=null;sessionStorage.removeItem('ac-company');$('workspace').hidden=true;$('signin').hidden=false}
 async function refresh(){
  const version=++generation;
+ $('workspace').inert=true;
  try{
   const list=await api('/api/companies');if(version!==generation)return;
   companies=list;let company=companies.find(c=>c.id===selected())||companies[0];if(!company){showLogin();message('No company membership. Contact your administrator.');return}
@@ -29,7 +30,7 @@ async function refresh(){
   rows('providers',providers,x=>x.name+' · '+x.model);rows('members',members,x=>x.email+' · '+x.role,company.role==='owner'?x=>{
    if(x.role==='owner')return null;const c=node('div','');const select=node('select','');select.append(...['admin','member','viewer'].map(r=>option(r,r)));select.value=x.role;c.append(select,action('Save role',()=>api('/api/enterprise/members/'+x.id+'/role',{Role:select.value})),action('Remove',async()=>{if(confirm('Remove this company membership?'))await api('/api/enterprise/members/'+x.id+'/remove',{})}));return c
   }:null);rows('audit',audit,x=>new Date(x.created_at).toLocaleString()+' · '+x.action+' · '+x.target_id.slice(0,12));
- }catch(e){if(version!==generation)return;if(e.status===401){showLogin();return}message(e.message||'Enterprise mode is not enabled. Configure DATABASE_URL and restart.')}
+ }catch(e){if(version!==generation)return;if(e.status===401){showLogin();return}message(e.message||'Enterprise mode is not enabled. Configure DATABASE_URL and restart.')}finally{if(version===generation)$('workspace').inert=false}
 }
 function bind(form,fn){form.onsubmit=async event=>{event.preventDefault();const submit=event.submitter;submit.disabled=true;try{const d=Object.fromEntries(new FormData(form));if('Position'in d)d.Position=Number(d.Position);await fn(d);form.reset();message('Saved');await refresh()}catch(e){message(e.message)}finally{submit.disabled=false}}}
 bind($('login'),d=>api('/api/auth/login',d));bind($('create-company'),async d=>{const c=await api('/api/companies',d);sessionStorage.setItem('ac-company',c.id)});bind($('password'),d=>api('/api/auth/password',d));
