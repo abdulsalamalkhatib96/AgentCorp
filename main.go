@@ -305,6 +305,7 @@ func apiError(w http.ResponseWriter, status int, msg string) {
 }
 func (e *Engine) handler() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /api/office", e.officeSnapshot)
 	m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 200, map[string]any{"tasks": e.snapshot().Tasks, "agents": agents, "mode": e.provider.Mode(), "max_calls_per_task": len(agents)})
 	})

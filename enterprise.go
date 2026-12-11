@@ -557,6 +557,7 @@ func (e *enterprise) handler() http.Handler {
 		})
 	}
 	e.toolRoutes(tenant)
+	e.officeRoutes(tenant)
 	wrap("POST /api/auth/login", e.login)
 	wrap("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) error {
 		if c, err := r.Cookie("agentcorp_session"); err == nil {

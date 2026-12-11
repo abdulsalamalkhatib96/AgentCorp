@@ -1,0 +1,12 @@
+import {mkdir,readFile,writeFile,copyFile} from 'node:fs/promises';
+const root=new URL('../',import.meta.url);
+const dest=new URL('web/vendor/',root);
+const src=new URL('node_modules/three/',root);
+await mkdir(dest,{recursive:true});
+for(const name of ['three.module.js','three.core.js'])await copyFile(new URL('build/'+name,src),new URL(name,dest));
+await copyFile(new URL('LICENSE',src),new URL('THREE-LICENSE.txt',dest));
+const orbit=await readFile(new URL('examples/jsm/controls/OrbitControls.js',src),'utf8');
+const patched=orbit.replace(/from\s+['"]three['"]/g,"from './three.module.js'");
+if(patched===orbit)throw Error('Unexpected OrbitControls module format');
+await writeFile(new URL('OrbitControls.js',dest),patched);
+console.log('Three.js local modules built; no CDN or inline import map required.');
