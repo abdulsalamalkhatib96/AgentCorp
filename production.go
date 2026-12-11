@@ -21,10 +21,14 @@ type deployment struct{
  origin,host,cert,key,process,opsToken string
  credits,rls,rate,rlsWrites,modelBudget bool
  modelRates map[string]modelRateCeiling
+ stripeSecret string
+ stripeLive bool
 }
 func deploymentFromEnv(dsn string)(deployment,error){
  d:=deployment{origin:os.Getenv("AGENTCORP_PUBLIC_ORIGIN"),cert:os.Getenv("AGENTCORP_TLS_CERT"),key:os.Getenv("AGENTCORP_TLS_KEY"),process:os.Getenv("AGENTCORP_PROCESS"),opsToken:os.Getenv("AGENTCORP_OPS_TOKEN"),
  credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1",modelBudget:os.Getenv("AGENTCORP_ENFORCE_MODEL_BUDGET")=="1"}
+ d.stripeSecret=os.Getenv("AGENTCORP_STRIPE_WEBHOOK_SECRET");d.stripeLive=os.Getenv("AGENTCORP_STRIPE_LIVE")=="1"
+ if d.stripeSecret!=""{if !strings.HasPrefix(d.stripeSecret,"whsec_")||len(d.stripeSecret)<20||!d.credits{return d,errors.New("Stripe webhook requires signing secret and credit enforcement")};if d.stripeLive&&d.origin==""{return d,errors.New("Live Stripe requires explicit TLS origin")}}
  if d.modelBudget{if !d.credits{return d,errors.New("Model budget requires credit enforcement")};var err error;d.modelRates,err=loadRateCeilings();if err!=nil{return d,err}}
  if d.rlsWrites&&!d.rls{return d,errors.New("Scoped writes require scoped reads")}
  if d.process==""{d.process="all"}
@@ -44,7 +48,7 @@ type tenantContextKey struct{}
 func withTenant(ctx context.Context,i identity)context.Context{return context.WithValue(ctx,tenantContextKey{},i)}
 const tenantReader="agentcorp_tenant_reader"
 func quoteSQLIdentifier(s string)string{return "\""+strings.ReplaceAll(s,"\"","\"\"")+"\""}
-var tenantReadTables=[]string{"ac_memberships","ac_companies","ac_departments","ac_agents","ac_providers","ac_tasks","ac_agent_memory","ac_audit","ac_tool_connections","ac_tool_catalog","ac_tool_grants","ac_tool_calls","ac_artifacts","ac_org_roles","ac_objectives","ac_knowledge","ac_goal_tasks","ac_meetings","ac_decisions","ac_schedules","ac_schedule_runs","ac_entitlements","ac_usage_ledger","ac_model_budgets"}
+var tenantReadTables=[]string{"ac_memberships","ac_companies","ac_departments","ac_agents","ac_providers","ac_tasks","ac_agent_memory","ac_audit","ac_tool_connections","ac_tool_catalog","ac_tool_grants","ac_tool_calls","ac_artifacts","ac_org_roles","ac_objectives","ac_knowledge","ac_goal_tasks","ac_meetings","ac_decisions","ac_schedules","ac_schedule_runs","ac_entitlements","ac_usage_ledger","ac_model_budgets","ac_compensations"}
 func(e *enterprise) installTenantReadPolicies(ctx context.Context)error{
  tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
  if _,err=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(42010001)");err!=nil{return err}
@@ -147,7 +151,7 @@ func(e *enterprise) opsRoutes(m *http.ServeMux){
  m.HandleFunc("GET /readyz",func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Cache-Control","no-store");ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second);defer cancel()
   if e.db.PingContext(ctx)!=nil{apiError(w,503,"Not ready");return}
-  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=8)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
+  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=10)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
   jsonResponse(w,200,map[string]string{"status":"ready"})
  })
  m.HandleFunc("GET /ops/metrics",func(w http.ResponseWriter,r *http.Request){
@@ -165,6 +169,7 @@ func(e *enterprise) maintenanceWorker(ctx context.Context){
   call,cancel:=context.WithTimeout(ctx,10*time.Second)
   _,_=e.db.ExecContext(call,"DELETE FROM ac_rate_windows WHERE bucket<floor(extract(epoch FROM now())/60)::bigint-5")
   _,_=e.db.ExecContext(call,"DELETE FROM ac_sessions WHERE expires_at<=now()")
+  _,_=e.db.ExecContext(call,"UPDATE ac_usage_ledger SET status='uncertain' WHERE status='reserved' AND created_at<now()-interval '15 minutes'")
   cancel()
   select{case <-ctx.Done():return;case <-ticker.C:}
  }
@@ -232,11 +237,16 @@ func runOperator(ctx context.Context,dsn,command string)error{
  case "provision":
   id,err:=e.provisionTenant(ctx,os.Getenv("AGENTCORP_OPERATOR_EMAIL"),os.Getenv("AGENTCORP_OPERATOR_PASSWORD"),os.Getenv("AGENTCORP_OPERATOR_COMPANY_NAME"))
   if err!=nil{return err};fmt.Println("Company ID:",id);return nil
+ case "stripe-bind":
+  credits,err:=strconv.ParseInt(os.Getenv("AGENTCORP_OPERATOR_CREDITS"),10,64);if err!=nil{return errors.New("Invalid credits")}
+  paid,err:=strconv.ParseInt(os.Getenv("AGENTCORP_STRIPE_MINIMUM_PAID"),10,64);if err!=nil{return errors.New("Invalid invoice minimum")}
+  return e.bindStripe(ctx,stripeBinding{Company:os.Getenv("AGENTCORP_OPERATOR_COMPANY_ID"),Subscription:os.Getenv("AGENTCORP_STRIPE_SUBSCRIPTION_ID"),Customer:os.Getenv("AGENTCORP_STRIPE_CUSTOMER_ID"),Price:os.Getenv("AGENTCORP_STRIPE_PRICE_ID"),Plan:os.Getenv("AGENTCORP_OPERATOR_PLAN"),Currency:"usd",Credits:credits,MinimumPaid:paid,Live:os.Getenv("AGENTCORP_STRIPE_LIVE")=="1"})
  case "budget":
  n,err:=strconv.ParseInt(os.Getenv("AGENTCORP_OPERATOR_BUDGET_MICROUSD"),10,64);if err!=nil{return errors.New("Invalid model budget amount")}
  until,err:=time.Parse(time.RFC3339,os.Getenv("AGENTCORP_OPERATOR_VALID_UNTIL"));if err!=nil{return errors.New("Invalid budget expiry")}
  return e.grantModelBudget(ctx,modelBudgetGrant{Company:os.Getenv("AGENTCORP_OPERATOR_COMPANY_ID"),Operation:os.Getenv("AGENTCORP_OPERATOR_OPERATION"),Micros:n,Until:until})
  case "credit":
+ if strings.HasPrefix(os.Getenv("AGENTCORP_OPERATOR_OPERATION"),"stripe:"){return errors.New("Reserved Stripe operation prefix")}
   n,err:=strconv.ParseInt(os.Getenv("AGENTCORP_OPERATOR_CREDITS"),10,64);if err!=nil{return errors.New("Invalid credit count")}
   until,err:=time.Parse(time.RFC3339,os.Getenv("AGENTCORP_OPERATOR_VALID_UNTIL"));if err!=nil{return errors.New("Invalid entitlement expiry")}
   return e.grantCredits(ctx,entitlementGrant{Company:os.Getenv("AGENTCORP_OPERATOR_COMPANY_ID"),Operation:os.Getenv("AGENTCORP_OPERATOR_OPERATION"),Plan:os.Getenv("AGENTCORP_OPERATOR_PLAN"),Status:os.Getenv("AGENTCORP_OPERATOR_STATUS"),Credits:n,Until:until})

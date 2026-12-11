@@ -35,7 +35,7 @@ jobs:
       - name: Verify Go formatting
         run: |
           gofmt -w *.go
-          for path in company.go company_test.go enterprise.go office.go production.go production_test.go main.go tools.go advanced.go resume.go resume_test.go tenant_write.go tenant_write_test.go model_budget.go model_budget_test.go; do
+          for path in company.go company_test.go enterprise.go office.go production.go production_test.go main.go tools.go advanced.go resume.go resume_test.go tenant_write.go tenant_write_test.go model_budget.go model_budget_test.go sandbox.go sandbox_test.go compensation.go stripe.go stripe_test.go; do
             if [ -f "$path" ]; then printf 'FORMATTED:%s:' "$path"; base64 -w0 "$path"; printf '\n'; fi
           done
       - run: go vet ./...
@@ -67,6 +67,25 @@ jobs:
           done
           curl -fsS http://localhost:18081/company.html >/dev/null
           node tests/company-browser.mjs
+      - name: Backup and restore drill
+        run: |
+          set -eu
+          command -v pg_dump
+          command -v pg_restore
+          export PGHOST=localhost PGPORT=5432 PGDATABASE=agentcorp_test PGUSER=agentcorp PGSSLMODE=disable
+          export PGPASSFILE="$(mktemp)"
+          chmod 600 "$PGPASSFILE"
+          printf 'localhost:5432:*:agentcorp:ci-only-password\n' > "$PGPASSFILE"
+          dir="$(mktemp -d)"
+          trap 'rm -f "$PGPASSFILE"; rm -rf "$dir"' EXIT
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE TABLE ac_restore_probe(id integer PRIMARY KEY); INSERT INTO ac_restore_probe VALUES(42)"
+          sh ops/backup.sh "$dir"
+          createdb agentcorp_restore_test
+          export PGDATABASE=agentcorp_restore_test AGENTCORP_RESTORE_CONFIRM=agentcorp_restore_test
+          archive="$(find "$dir" -maxdepth 1 -name '*.dump' -print -quit)"
+          sh ops/restore.sh "$archive"
+          test "$(psql -X -Atc 'SELECT id FROM ac_restore_probe')" = 42
+          if sh ops/restore.sh "$archive"; then echo 'Restore into nonempty target should be refused'; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

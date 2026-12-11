@@ -47,7 +47,7 @@ func seedBuiltin(ctx context.Context, tx *sql.Tx, company string) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO ac_tool_catalog(company_id,connection_id,name,schema,schema_hash) SELECT id,'builtin',$2,$3::jsonb,$4 FROM ac_companies WHERE ($1='' OR id=$1) ON CONFLICT DO NOTHING", company, artifactTool, artifactSchema, hash)
-	return err
+ if err!=nil{return err};return seedSandbox(ctx,tx,company)
 }
 func (e *enterprise) clientFor(endpoint, token string) *mcpClient {
 	if e.mcpFactory != nil {
@@ -289,10 +289,10 @@ func (e *enterprise) toolRoutes(tenant tenantRoute) {
 }
 func (e *enterprise) claimTool(ctx context.Context) (queuedTool, error) {
 	j := queuedTool{Lease: randomID()}
-	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tool_calls WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
+	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tool_calls WHERE status='queued' AND (tool_name<>'workspace.run_python' OR connection_id<>'builtin' OR $2::boolean) ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE ac_tool_calls t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
  FROM candidate c WHERE (t.company_id,t.id)=(c.company_id,c.id)
- RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments`, j.Lease).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args)
+ RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments`, j.Lease,e.sandbox!=nil).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args)
 	return j, err
 }
 func approvedRole(ctx context.Context, q toolQuery, j queuedTool, lock bool) error {
@@ -397,8 +397,13 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 		done("failed", "Authorization or tool contract no longer valid", nil)
 		return
 	}
-	if a.kind == "builtin" {
-		if err = e.executeBuiltin(call, j); err != nil {
+	if a.kind=="builtin"&&j.Name==sandboxTool{
+  result,err:=e.executeSandbox(call,j)
+  if err!=nil{if errors.Is(err,errCredits){done("failed","Execution credits unavailable",nil)}else{done("unknown","Sandbox failed or cleanup uncertain; inspect worker before retrying",nil)};return}
+  done("succeeded","",result);return
+ }
+ if a.kind == "builtin" {
+  if err = e.executeBuiltin(call, j); err != nil {
 			done("failed", "Workspace transaction failed or authorization revoked", nil)
 		}
 		return

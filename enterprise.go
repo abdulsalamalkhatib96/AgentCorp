@@ -32,6 +32,7 @@ import (
 var enterpriseSchema string
 
 type enterprise struct {
+ sandbox sandboxRunner
  deploy deployment
  counters operationalCounters
 	mcpFactory    func(string, string) *mcpClient
@@ -153,6 +154,7 @@ func (e *enterprise) migrate(ctx context.Context) error {
 		}
 	}
 	if err=migrateToolResume(ctx,tx);err!=nil{return err}
+ if err=migrateSecureExecution(ctx,tx);err!=nil{return err}
  if err = seedBuiltin(ctx, tx, ""); err != nil {
 		return err
 	}
@@ -573,9 +575,11 @@ func (e *enterprise) handler() http.Handler {
 	e.opsRoutes(m)
  e.billingRoutes(tenant)
  e.toolRoutes(tenant)
+ e.compensationRoutes(tenant)
 	e.officeRoutes(tenant)
  e.companyRoutes(tenant)
-	wrap("POST /api/auth/login", e.login)
+	wrap("POST /api/billing/stripe/webhook", e.stripeWebhook)
+ wrap("POST /api/auth/login", e.login)
 	wrap("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) error {
 		if c, err := r.Cookie("agentcorp_session"); err == nil {
 			if _, err = e.db.ExecContext(r.Context(), "DELETE FROM ac_sessions WHERE token_hash=$1", digest(c.Value)); err != nil {
@@ -787,7 +791,7 @@ func (e *enterprise) handler() http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		if r.Method == "POST" && !e.originAllowed(r) {
+		if r.Method == "POST" && r.URL.Path!="/api/billing/stripe/webhook" && !e.originAllowed(r) {
 			apiError(w, 403, "Same-origin JSON required")
 			return
 		}
@@ -943,6 +947,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
 	}
 	defer e.db.Close()
  e.deploy=deploy
+ sandbox,err:=sandboxFromEnv();if err!=nil{return err};if sandbox!=nil{e.sandbox=sandbox}
  if deploy.origin!=""{
   var privileged bool
   if err=e.db.QueryRowContext(start,"SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user").Scan(&privileged);err!=nil||privileged{return errors.New("TLS candidate requires a non-superuser, NOBYPASSRLS database runtime role")}
