@@ -13,7 +13,7 @@ func scopedWriteAction(action string)bool{
  case "department.created","objective.created","objectives.archived","knowledge.created","knowledge.archived","organization.role_changed",
  "task.created","task.approve","task.cancel","agent.created","agent.enabled_changed","provider.created","memory.cleared",
  "meeting.created","decision.delegate","decision.reject","schedule.created","schedule.disabled",
- "mcp.registered","tool.grant_changed","tool.approve","tool.reject","tool.connection_disabled","tool.proposed","compensation.proposed":return true
+ "mcp.registered","tool.grant_changed","tool.approve","tool.reject","tool.connection_disabled","tool.proposed","compensation.proposed","compensation.saga_proposed":return true
  default:return false
  }
 }

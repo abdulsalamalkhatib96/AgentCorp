@@ -298,7 +298,7 @@ func (e *enterprise) toolRoutes(tenant tenantRoute) {
 }
 func (e *enterprise) claimTool(ctx context.Context) (queuedTool, error) {
 	j := queuedTool{Lease: randomID()}
-	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tool_calls WHERE status='queued' AND (tool_name<>'workspace.run_python' OR connection_id<>'builtin' OR $2::boolean) ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
+	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT q.company_id,q.id FROM ac_tool_calls q WHERE q.status='queued' AND (q.tool_name<>'workspace.run_python' OR q.connection_id<>'builtin' OR $2::boolean)`+sagaClaimGuard+` ORDER BY q.created_at,q.id FOR UPDATE OF q SKIP LOCKED LIMIT 1)
  UPDATE ac_tool_calls t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
  FROM candidate c WHERE (t.company_id,t.id)=(c.company_id,c.id)
  RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments,COALESCE(t.task_id,'')`, j.Lease,e.sandbox!=nil).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args,&j.TaskID)
@@ -493,6 +493,7 @@ func (e *enterprise) expireTools(ctx context.Context) error {
 func (e *enterprise) toolWorker(ctx context.Context) {
 	for ctx.Err() == nil {
 		_ = e.expireTools(ctx)
+  _ = e.stopBlockedCompensations(ctx)
 		j, err := e.claimTool(ctx)
 		if err == nil {
 			start:=time.Now();e.executeTool(ctx, j);correlation:=j.TaskID;if correlation==""{correlation=j.ID};e.traces.record("tool.execute",correlation,5,start,false)

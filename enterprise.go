@@ -156,6 +156,7 @@ func (e *enterprise) migrate(ctx context.Context) error {
 	}
 	if err=migrateToolResume(ctx,tx);err!=nil{return err}
  if err=migrateSecureExecution(ctx,tx);err!=nil{return err}
+ if err=migrateSaga(ctx,tx);err!=nil{return err}
  if err = seedBuiltin(ctx, tx, ""); err != nil {
 		return err
 	}
