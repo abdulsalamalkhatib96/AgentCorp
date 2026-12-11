@@ -1,0 +1,7 @@
+/data/
+.env
+.env.*
+!.env.example
+/agentcorp-hq
+/AgentCorp
+*.log
