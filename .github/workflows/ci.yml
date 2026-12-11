@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16
@@ -28,23 +28,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Export dependency lock
-        run: |
-          printf 'OFFICE_NPM_LOCK:'
-          base64 -w0 package-lock.json
-          printf '\n'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build:office && npm run test:office
       - run: go mod tidy -diff
       - run: go mod verify
       - name: Verify Go formatting
-        run: |
-          gofmt -w *.go
-          for path in office.go office_test.go enterprise.go main.go; do
-            printf 'FORMATTED:%s:' "$path"
-            base64 -w0 "$path"
-            printf '\n'
-          done
+        run: test -z "$(gofmt -l *.go)"
       - run: go vet ./...
       - run: go test -mod=readonly -v -race -count=1 ./...
       - run: go build -mod=readonly ./...

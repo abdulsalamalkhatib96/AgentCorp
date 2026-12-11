@@ -75,7 +75,7 @@ $('reset').onclick=()=>engine?.reset();$('zoom-in').onclick=()=>engine?.zoomBy(1
 for(const [key,s] of Object.entries(STATUS)){const item=el('span',undefined,'legend-item');item.append(dot(key),el('span',s.label));$('legend').append(item)}
 async function startRenderer(){
  try{const {createOfficeScene}=await import('./office-scene.mjs');if(stopped)return;engine=createOfficeScene($('scene'),{onSelect:id=>select(id),onFailure:failRender,reducedMotion:reduced});if(snapshot){engine.setAgents(snapshot.agents);engine.select(selected);renderSelected()}}
- catch(e){failRender('Build the local 3D assets with npm install and npm run build:office, or use a browser with WebGL 2 support.')}
+ catch(e){failRender('Build the local 3D assets with npm ci and npm run build:office, or use a browser with WebGL 2 support.')}
 }
 function cleanup(){stopped=true;clearInterval(timer);engine?.destroy();engine=null}
 window.addEventListener('pagehide',cleanup,{once:true});window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});

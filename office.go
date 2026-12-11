@@ -1,10 +1,10 @@
 package main
 
 import (
- "net/http"
- "strconv"
- "strings"
- "time"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
 )
 
 const officePageSize = 16
@@ -69,53 +69,97 @@ SELECT jsonb_build_object(
  'tools_running',(SELECT count(*) FROM ac_tool_calls WHERE company_id=$1 AND status='running'),
  'collaborations',(SELECT count(*) FROM shared)))`
 
-func officePage(r *http.Request)(int,string,error){
- p:=1
- if s:=r.URL.Query().Get("page");s!=""{
-  n,err:=strconv.Atoi(s);if err!=nil||n<1||n>10000{return 0,"",reject(400,"Invalid office page")};p=n
- }
- dept:=r.URL.Query().Get("department")
- if dept!=""&&(len(dept)!=64||strings.ContainsAny(dept," \t\r\n")){return 0,"",reject(400,"Invalid department")}
- return p,dept,nil
+func officePage(r *http.Request) (int, string, error) {
+	p := 1
+	if s := r.URL.Query().Get("page"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > 10000 {
+			return 0, "", reject(400, "Invalid office page")
+		}
+		p = n
+	}
+	dept := r.URL.Query().Get("department")
+	if dept != "" && (len(dept) != 64 || strings.ContainsAny(dept, " \t\r\n")) {
+		return 0, "", reject(400, "Invalid department")
+	}
+	return p, dept, nil
 }
-func(e *enterprise) officeRoutes(tenant tenantRoute){
- tenant("GET /api/office","read",func(w http.ResponseWriter,r *http.Request,i identity)error{
-  p,dept,err:=officePage(r);if err!=nil{return err}
-  return e.read(r.Context(),w,officeSQL,i.company,dept,(p-1)*officePageSize,i.role,p)
- })
+func (e *enterprise) officeRoutes(tenant tenantRoute) {
+	tenant("GET /api/office", "read", func(w http.ResponseWriter, r *http.Request, i identity) error {
+		p, dept, err := officePage(r)
+		if err != nil {
+			return err
+		}
+		return e.read(r.Context(), w, officeSQL, i.company, dept, (p-1)*officePageSize, i.role, p)
+	})
 }
-type officeAgent struct{
- Agent
- DepartmentID string `json:"department_id"`
- Department string `json:"department"`
- Working int `json:"working"`
- Planning int `json:"planning"`
- Queued int `json:"queued"`
- Approval int `json:"approval"`
- Collaborating int `json:"collaborating"`
- Executing int `json:"executing"`
+
+type officeAgent struct {
+	Agent
+	DepartmentID  string `json:"department_id"`
+	Department    string `json:"department"`
+	Working       int    `json:"working"`
+	Planning      int    `json:"planning"`
+	Queued        int    `json:"queued"`
+	Approval      int    `json:"approval"`
+	Collaborating int    `json:"collaborating"`
+	Executing     int    `json:"executing"`
 }
-func(e *Engine) officeSnapshot(w http.ResponseWriter,r *http.Request){
- // Local legacy mode is intentionally limited to the original workforce.
- if e.provider==nil{apiError(w,404,"Office unavailable");return}
- p:=1
- if raw:=r.URL.Query().Get("page");raw!=""{n,err:=strconv.Atoi(raw);if err!=nil||n<1||n>10000{apiError(w,400,"Invalid office page");return};p=n}
- snapshot:=e.snapshot()
- out:=make([]officeAgent,0,len(agents))
- summary:=map[string]int{"agents":len(agents),"running":0,"queued":0,"approvals":0,"tools_running":0,"collaborations":0}
- for _,t:=range snapshot.Tasks{switch t.Status{case "running":summary["running"]++;case "queued":summary["queued"]++;case "awaiting_approval":summary["approvals"]++}}
- for _,a:=range agents{
-  v:=officeAgent{Agent:a,DepartmentID:"operations",Department:"Operations"}
-  for _,t:=range snapshot.Tasks{
-   for _,s:=range t.Steps{if s.Agent!=a.ID{continue}
-    if t.Status=="running"&&s.Status=="running"{v.Working++}
-    if t.Status=="queued"||(t.Status=="running"&&s.Status=="pending"){v.Queued++}
-    if t.Status=="awaiting_approval"{v.Approval++}
-   }
-  };out=append(out,v)
- }
- if dept:=r.URL.Query().Get("department");dept!=""&&dept!="operations"{out=[]officeAgent{}}
- total:=len(out)
- if p!=1{out=[]officeAgent{}}
- jsonResponse(w,200,map[string]any{"mode":e.provider.Mode(),"company":"Local workspace","role":"owner","updated_at":time.Now().UTC(),"page":p,"page_size":officePageSize,"total":total,"agents":out,"departments":[]map[string]any{{"id":"operations","name":"Operations","agents":len(agents)}},"summary":summary})
+
+func (e *Engine) officeSnapshot(w http.ResponseWriter, r *http.Request) {
+	// Local legacy mode is intentionally limited to the original workforce.
+	if e.provider == nil {
+		apiError(w, 404, "Office unavailable")
+		return
+	}
+	p := 1
+	if raw := r.URL.Query().Get("page"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 10000 {
+			apiError(w, 400, "Invalid office page")
+			return
+		}
+		p = n
+	}
+	snapshot := e.snapshot()
+	out := make([]officeAgent, 0, len(agents))
+	summary := map[string]int{"agents": len(agents), "running": 0, "queued": 0, "approvals": 0, "tools_running": 0, "collaborations": 0}
+	for _, t := range snapshot.Tasks {
+		switch t.Status {
+		case "running":
+			summary["running"]++
+		case "queued":
+			summary["queued"]++
+		case "awaiting_approval":
+			summary["approvals"]++
+		}
+	}
+	for _, a := range agents {
+		v := officeAgent{Agent: a, DepartmentID: "operations", Department: "Operations"}
+		for _, t := range snapshot.Tasks {
+			for _, s := range t.Steps {
+				if s.Agent != a.ID {
+					continue
+				}
+				if t.Status == "running" && s.Status == "running" {
+					v.Working++
+				}
+				if t.Status == "queued" || (t.Status == "running" && s.Status == "pending") {
+					v.Queued++
+				}
+				if t.Status == "awaiting_approval" {
+					v.Approval++
+				}
+			}
+		}
+		out = append(out, v)
+	}
+	if dept := r.URL.Query().Get("department"); dept != "" && dept != "operations" {
+		out = []officeAgent{}
+	}
+	total := len(out)
+	if p != 1 {
+		out = []officeAgent{}
+	}
+	jsonResponse(w, 200, map[string]any{"mode": e.provider.Mode(), "company": "Local workspace", "role": "owner", "updated_at": time.Now().UTC(), "page": p, "page_size": officePageSize, "total": total, "agents": out, "departments": []map[string]any{{"id": "operations", "name": "Operations", "agents": len(agents)}}, "summary": summary})
 }
