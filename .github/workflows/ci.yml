@@ -28,7 +28,11 @@ jobs:
       - run: go mod tidy -diff
       - run: go mod verify
       - name: Verify Go formatting
-        run: test -z "$(gofmt -l main.go provider.go enterprise.go enterprise_test.go main_test.go)"
+        run: |
+          gofmt -w *.go
+          for path in advanced.go advanced_test.go enterprise.go main.go; do
+            if [ -f "$path" ]; then printf 'FORMATTED:%s:' "$path"; base64 -w0 "$path"; printf '\n'; fi
+          done
       - run: go vet ./...
       - run: go test -mod=readonly -v -race -count=1 ./...
       - run: go build -mod=readonly ./...

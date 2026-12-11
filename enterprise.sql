@@ -43,3 +43,14 @@ CREATE TABLE IF NOT EXISTS ac_audit (
 );
 CREATE INDEX IF NOT EXISTS ac_audit_company ON ac_audit(company_id,id DESC);
 INSERT INTO ac_schema_version(version) VALUES(1) ON CONFLICT DO NOTHING;
+
+ALTER TABLE ac_tasks ADD COLUMN IF NOT EXISTS advanced jsonb;
+CREATE TABLE IF NOT EXISTS ac_agent_memory (
+ company_id text NOT NULL, agent_id text NOT NULL, task_id text NOT NULL, node_id text NOT NULL,
+ content text NOT NULL CHECK(octet_length(content)<=1500), created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,agent_id,task_id,node_id),
+ FOREIGN KEY(company_id,agent_id) REFERENCES ac_agents(company_id,id),
+ FOREIGN KEY(company_id,task_id) REFERENCES ac_tasks(company_id,id)
+);
+CREATE INDEX IF NOT EXISTS ac_memory_latest ON ac_agent_memory(company_id,agent_id,created_at DESC);
+INSERT INTO ac_schema_version(version) VALUES(2) ON CONFLICT DO NOTHING;
