@@ -18,7 +18,7 @@ const officeSQL = `WITH eligible AS (
 ), page AS (
  SELECT * FROM eligible ORDER BY department,id LIMIT 16 OFFSET $3
 ), active_tasks AS (
- SELECT id,status,steps,advanced,updated_at FROM ac_tasks
+ SELECT id,status,steps,advanced,updated_at,kind FROM ac_tasks
  WHERE company_id=$1 AND status IN ('awaiting_approval','queued','running')
 ), step_work AS (
  SELECT t.id,t.status,s->>'agent' AS agent,s->>'status' AS step_status
@@ -38,6 +38,11 @@ const officeSQL = `WITH eligible AS (
  count(DISTINCT w.id) FILTER (WHERE w.status='awaiting_approval') AS approval,
  count(DISTINCT w.id) FILTER (WHERE w.step_status='running' AND w.id IN (SELECT id FROM shared)) AS collaborating
  FROM page p LEFT JOIN step_work w ON w.agent=p.id GROUP BY p.id
+), meeting_work AS (
+ SELECT p.id,count(DISTINCT t.id) AS meetings FROM page p
+ JOIN ac_meetings m ON m.company_id=$1 AND m.participants ? p.id
+ JOIN active_tasks t ON t.id=m.task_id AND t.kind='meeting' AND t.status='running'
+ GROUP BY p.id
 ), tool_work AS (
  SELECT c.agent_id,
  count(*) FILTER (WHERE c.status='running') AS executing,
@@ -58,8 +63,8 @@ SELECT jsonb_build_object(
  'id',p.id,'name',p.name,'role',p.role,'color',p.color,'department_id',p.department_id,'department',p.department,
  'working',w.working,'planning',w.planning,'queued',w.queued+COALESCE(t.queued,0),
  'approval',w.approval+COALESCE(t.approval,0),'collaborating',w.collaborating,
- 'executing',COALESCE(t.executing,0)) ORDER BY p.department,p.id)
- FROM page p JOIN agent_work w ON p.id=w.id LEFT JOIN tool_work t ON t.agent_id=p.id),'[]'),
+ 'executing',COALESCE(t.executing,0),'meeting',COALESCE(m.meetings,0)) ORDER BY p.department,p.id)
+ FROM page p JOIN agent_work w ON p.id=w.id LEFT JOIN tool_work t ON t.agent_id=p.id LEFT JOIN meeting_work m ON m.id=p.id),'[]'),
  'summary',jsonb_build_object(
  'agents',(SELECT count(*) FROM ac_agents WHERE company_id=$1 AND enabled),
  'running',(SELECT count(*) FROM active_tasks WHERE status='running'),
@@ -67,7 +72,7 @@ SELECT jsonb_build_object(
  'approvals',(SELECT count(*) FROM active_tasks WHERE status='awaiting_approval')+
  (SELECT count(*) FROM ac_tool_calls WHERE company_id=$1 AND status='pending'),
  'tools_running',(SELECT count(*) FROM ac_tool_calls WHERE company_id=$1 AND status='running'),
- 'collaborations',(SELECT count(*) FROM shared)))`
+ 'collaborations',(SELECT count(*) FROM shared),'meetings',(SELECT count(*) FROM active_tasks WHERE kind='meeting' AND status='running')))`
 
 func officePage(r *http.Request) (int, string, error) {
 	p := 1
@@ -104,6 +109,7 @@ type officeAgent struct {
 	Approval      int    `json:"approval"`
 	Collaborating int    `json:"collaborating"`
 	Executing     int    `json:"executing"`
+	Meeting int `json:"meeting"`
 }
 
 func (e *Engine) officeSnapshot(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,7 @@
 export const PAGE_SIZE=16;
 export const STATUS={
  executing:{label:'Executing tool',color:0xfbbf24,zone:'execution'},
+ meeting:{label:'In AI meeting',color:0x818cf8,zone:'collaboration'},
  working:{label:'Working',color:0x34d399,zone:'desk'},
  collaborating:{label:'Parallel collaboration',color:0x60a5fa,zone:'collaboration'},
  planning:{label:'Planning',color:0xa78bfa,zone:'desk'},
@@ -10,6 +11,7 @@ export const STATUS={
 };
 export function statusOf(a){
  if(a.executing>0)return 'executing';
+ if(a.meeting>0)return 'meeting';
  if(a.collaborating>0&&a.working>0)return 'collaborating';
  if(a.working>0)return 'working';
  if(a.planning>0)return 'planning';
