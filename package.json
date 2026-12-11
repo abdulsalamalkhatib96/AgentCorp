@@ -1,0 +1,17 @@
+{
+  "name": "agentcorp-office",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:office": "node scripts/build-office.mjs",
+    "test:office": "node --test tests/office-layout.test.mjs",
+    "test:browser": "node tests/office-browser.mjs"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "playwright": "1.55.0"
+  }
+}

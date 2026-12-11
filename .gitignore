@@ -5,3 +5,8 @@
 /agentcorp-hq
 /AgentCorp
 *.log
+
+/node_modules/
+/web/vendor/
+/playwright-report/
+/test-results/

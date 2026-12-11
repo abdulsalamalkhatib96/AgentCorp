@@ -5,3 +5,8 @@ data
 *.zip
 agentcorp-hq
 AgentCorp
+
+node_modules
+web/vendor
+playwright-report
+test-results
