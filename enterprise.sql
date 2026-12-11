@@ -152,3 +152,26 @@ CREATE TABLE IF NOT EXISTS ac_schedule_runs (
  FOREIGN KEY(company_id,task_id) REFERENCES ac_tasks(company_id,id)
 );
 INSERT INTO ac_schema_version(version) VALUES(5) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS ac_entitlements (
+ company_id text PRIMARY KEY REFERENCES ac_companies(id), plan text NOT NULL CHECK(plan IN ('trial','starter','business','enterprise')),
+ status text NOT NULL CHECK(status IN ('active','suspended')), credits bigint NOT NULL DEFAULT 0 CHECK(credits BETWEEN 0 AND 1000000000),
+ valid_until timestamptz NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ac_credit_grants (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, credits bigint NOT NULL CHECK(credits BETWEEN 0 AND 1000000),
+ plan text NOT NULL, status text NOT NULL, valid_until timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,id)
+);
+CREATE TABLE IF NOT EXISTS ac_usage_ledger (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, kind text NOT NULL CHECK(kind IN ('model','mcp')),
+ reference text NOT NULL, status text NOT NULL CHECK(status IN ('reserved','succeeded','uncertain')),
+ reported_tokens integer NOT NULL DEFAULT 0 CHECK(reported_tokens>=0), created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,id)
+);
+CREATE INDEX IF NOT EXISTS ac_usage_recent ON ac_usage_ledger(company_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS ac_rate_windows (
+ scope text NOT NULL, bucket bigint NOT NULL, hits integer NOT NULL CHECK(hits>0), PRIMARY KEY(scope,bucket)
+);
+CREATE INDEX IF NOT EXISTS ac_rate_windows_bucket ON ac_rate_windows(bucket);
+INSERT INTO ac_schema_version(version) VALUES(6) ON CONFLICT DO NOTHING;

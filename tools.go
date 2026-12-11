@@ -243,7 +243,7 @@ func (e *enterprise) toolRoutes(tenant tenantRoute) {
 			aliases = append(aliases, k)
 		}
 		sort.Strings(aliases)
-		data, err := queryJSON(r.Context(), e.db, `SELECT jsonb_build_object(
+		data, err := e.projection(r.Context(), `SELECT jsonb_build_object(
  'connections',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'kind',kind,'alias',alias,'enabled',enabled) ORDER BY name) FROM ac_tool_connections WHERE company_id=$1),'[]'),
  'catalog',COALESCE((SELECT jsonb_agg(jsonb_build_object('connection_id',connection_id,'name',name,'schema',schema,'enabled',enabled) ORDER BY connection_id,name) FROM ac_tool_catalog WHERE company_id=$1),'[]'),
  'grants',COALESCE((SELECT jsonb_agg(jsonb_build_object('agent_id',agent_id,'connection_id',connection_id,'tool_name',tool_name)) FROM ac_tool_grants WHERE company_id=$1),'[]'),
@@ -435,7 +435,10 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 		done("failed", "Tool permission revoked before dispatch", nil)
 		return
 	}
-	result, err := c.call(call, j.Name, j.Args)
+	credit:=""
+ if e.deploy.credits{credit,err=e.reserveCredit(call,j.Company,"mcp",j.ID);if err!=nil{e.counters.toolDenied.Add(1);done("failed","Execution credits unavailable",nil);return}}
+ result, err := c.call(call, j.Name, j.Args)
+ e.settleCredit(call,j.Company,credit,err==nil,0)
 	if err != nil || len(result) > 65536 {
 		done("unknown", "Remote outcome uncertain; inspect externally, do not retry blindly", nil)
 		return

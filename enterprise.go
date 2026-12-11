@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+ "crypto/tls"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -14,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+ "io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -30,6 +32,8 @@ import (
 var enterpriseSchema string
 
 type enterprise struct {
+ deploy deployment
+ counters operationalCounters
 	mcpFactory    func(string, string) *mcpClient
 	db            *sql.DB
 	vault         cipher.AEAD
@@ -327,7 +331,7 @@ func queryJSON(ctx context.Context, q interface {
 	return json.RawMessage(out), err
 }
 func (e *enterprise) read(ctx context.Context, w http.ResponseWriter, query string, args ...any) error {
-	out, err := queryJSON(ctx, e.db, query, args...)
+	out, err := e.projection(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -377,6 +381,7 @@ func (e *enterprise) createTask(w http.ResponseWriter, r *http.Request, i identi
 	ctx := r.Context()
 	id := randomID()
 	return e.write(ctx, w, i, "task.created", id, func(tx *sql.Tx) error {
+ if err:=orgLock(ctx,tx,i.company);err!=nil{return err};if err:=companyActiveLimit(ctx,tx,i.company);err!=nil{return err}
 		rows, err := tx.QueryContext(ctx, "SELECT id,name,role,color,COALESCE(provider_id,'') FROM ac_agents WHERE company_id=$1 AND enabled ORDER BY position,id LIMIT 13", i.company)
 		if err != nil {
 			return err
@@ -554,10 +559,12 @@ func (e *enterprise) handler() http.Handler {
 			if !allowed(i.role, permission) {
 				return reject(403, "Permission denied")
 			}
-			return fn(w, r, i)
+			return fn(w, r.WithContext(withTenant(r.Context(),i)), i)
 		})
 	}
-	e.toolRoutes(tenant)
+	e.opsRoutes(m)
+ e.billingRoutes(tenant)
+ e.toolRoutes(tenant)
 	e.officeRoutes(tenant)
  e.companyRoutes(tenant)
 	wrap("POST /api/auth/login", e.login)
@@ -669,7 +676,8 @@ func (e *enterprise) handler() http.Handler {
 		if err = decodeBody(w, r, &in); err != nil {
 			return err
 		}
-		// Provisioning new companies is reserved for users already owning one.
+		if e.deploy.origin!=""{return reject(403,"Company provisioning is operator-managed in TLS mode")}
+ // Provisioning new companies is reserved for users already owning one.
 		var owner bool
 		if err = e.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM ac_memberships WHERE user_id=$1 AND role='owner')", i.user).Scan(&owner); err != nil {
 			return err
@@ -749,7 +757,8 @@ func (e *enterprise) handler() http.Handler {
 		})
 	})
 	// Reuse legacy static assets only. Never delegate /api to the JSON engine.
-	static := (&Engine{}).handler()
+	embedded, _ := fs.Sub(assets,"web")
+ static := http.FileServer(http.FS(embedded))
 	m.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			apiError(w, 404, "Not found")
@@ -757,31 +766,31 @@ func (e *enterprise) handler() http.Handler {
 		}
 		static.ServeHTTP(w, r)
 	}))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		if host != "localhost" && host != "127.0.0.1" && host != "[::1]" && host != "::1" {
-			apiError(w, 403, "Local access only")
+	return e.measured(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !e.hostAllowed(r) {
+ apiError(w,403,"Untrusted host or transport")
 			return
 		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if e.deploy.origin!=""{w.Header().Set("Strict-Transport-Security","max-age=31536000")}
+ w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		if r.Method == "POST" && (r.Header.Get("Origin") != "http://"+r.Host || strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json") {
+		if r.Method == "POST" && !e.originAllowed(r) {
 			apiError(w, 403, "Same-origin JSON required")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		m.ServeHTTP(w, r.WithContext(ctx))
-	})
+		r=r.WithContext(ctx)
+ if !e.requestLimit(w,r){return}
+ m.ServeHTTP(w,r)
+ }))
 }
+
 func (e *enterprise) claim(ctx context.Context) (enterpriseJob, error) {
 	j := enterpriseJob{Lease: randomID()}
 	var plan, steps, advanced []byte
@@ -849,7 +858,8 @@ func (e *enterprise) provider(ctx context.Context, company, id string) (Provider
 	if err != nil {
 		return nil, err
 	}
-	return OpenAIProvider{key: key, model: model, client: &http.Client{Timeout: 85 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	p:=OpenAIProvider{key:key,model:model,client:&http.Client{Timeout:85*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
+ if e.deploy.credits{return meteredProvider{Provider:p,e:e,company:company,provider:id},nil};return p,nil
 }
 func (e *enterprise) executeJob(ctx context.Context, j enterpriseJob) {
  if j.Kind=="meeting"{e.executeMeeting(ctx,j,e.provider);return}
@@ -915,6 +925,7 @@ func (e *enterprise) worker(ctx context.Context) {
 	}
 }
 func runEnterprise(ctx context.Context, dsn string) error {
+ deploy,err:=deploymentFromEnv(dsn);if err!=nil{return err}
 	start, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	e, err := openEnterprise(start, dsn, os.Getenv("AGENTCORP_MASTER_KEY"))
@@ -922,6 +933,8 @@ func runEnterprise(ctx context.Context, dsn string) error {
 		return err
 	}
 	defer e.db.Close()
+ e.deploy=deploy
+ if deploy.rls{if err=e.installTenantReadPolicies(start);err!=nil{return err}}
 	if err = e.bootstrap(start, os.Getenv("AGENTCORP_BOOTSTRAP_EMAIL"), os.Getenv("AGENTCORP_BOOTSTRAP_PASSWORD")); err != nil {
 		return err
 	}
@@ -936,16 +949,20 @@ func runEnterprise(ctx context.Context, dsn string) error {
 	if bind != "127.0.0.1" && bind != "0.0.0.0" {
 		return errors.New("Invalid bind address")
 	}
-	srv := &http.Server{Addr: net.JoinHostPort(bind, port), Handler: e.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := &http.Server{Addr: net.JoinHostPort(bind, port), Handler: e.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second,MaxHeaderBytes:16384,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
 	workerCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	done := make(chan struct{})
-	var workers sync.WaitGroup
-	workers.Add(3)
-	go func() { defer workers.Done(); e.worker(workerCtx) }()
-	go func() { defer workers.Done(); e.toolWorker(workerCtx) }()
- go func(){defer workers.Done();e.companyWorker(workerCtx)}()
-	go func() { workers.Wait(); close(done) }()
+ var workers sync.WaitGroup
+ if deploy.process!="web"{
+  workers.Add(4)
+  go func(){defer workers.Done();e.worker(workerCtx)}()
+  go func(){defer workers.Done();e.toolWorker(workerCtx)}()
+  go func(){defer workers.Done();e.companyWorker(workerCtx)}()
+  go func(){defer workers.Done();e.maintenanceWorker(workerCtx)}()
+ }
+ go func(){workers.Wait();close(done)}()
+ if deploy.process=="worker"{<-ctx.Done();stop();<-done;return nil}
 	go func() {
 		<-workerCtx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -953,7 +970,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
 		_ = srv.Shutdown(shutdown)
 	}()
 	fmt.Printf("AgentCorp Enterprise · http://localhost:%s\n", port)
-	err = srv.ListenAndServe()
+	if deploy.origin!=""{err=srv.ListenAndServeTLS(deploy.cert,deploy.key)}else{err=srv.ListenAndServe()}
 	stop()
 	<-done
 	if errors.Is(err, http.ErrServerClosed) {
