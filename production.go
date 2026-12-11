@@ -151,7 +151,7 @@ func(e *enterprise) opsRoutes(m *http.ServeMux){
  m.HandleFunc("GET /readyz",func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Cache-Control","no-store");ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second);defer cancel()
   if e.db.PingContext(ctx)!=nil{apiError(w,503,"Not ready");return}
-  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=10)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
+  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=11)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
   jsonResponse(w,200,map[string]string{"status":"ready"})
  })
  m.HandleFunc("GET /ops/metrics",func(w http.ResponseWriter,r *http.Request){

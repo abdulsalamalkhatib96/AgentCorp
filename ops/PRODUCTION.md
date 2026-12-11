@@ -70,3 +70,7 @@ Configure a Stripe snapshot webhook endpoint at /api/billing/stripe/webhook, exp
 ### Extended scoped writes
 
 The optional tenant writer also handles mission creation/approval/cancellation, roster changes, provider creation (write-only encrypted key), memory, delegation/meetings/schedules/decisions, tool grants/proposals/approval/compensation and MCP connection registration (write-only token). Member policy permits creation of awaiting-approval missions only. Global identity/account provisioning, billing reconciliation and workers retain the runtime owner. This is not full forced RLS.
+
+### Refund and dispute holds
+
+Add charge.refunded and charge.dispute.created to the pinned Stripe webhook. A paid invoice must include its charge ID. A signed refund (including partial) or dispute stores a durable charge hold and suspends the matching company's entitlement without attempting to claw back already-used credits. A hold arriving before invoice delivery blocks that invoice's grant. No money is refunded by AgentCorp; the operator reconciles the balance and may reactivate through the existing operator credit command. Legacy invoices without a charge ID require manual reconciliation if no invoice/customer link is present in the refund event. Dispute resolution does not automatically reactivate service. Configure and test the actual Stripe account before launch.

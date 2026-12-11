@@ -207,3 +207,11 @@ CREATE TABLE IF NOT EXISTS ac_stripe_invoices (
  period_start timestamptz NOT NULL, period_end timestamptz NOT NULL, UNIQUE(subscription_id,period_start), CHECK(period_end>period_start)
 );
 INSERT INTO ac_schema_version(version) VALUES(10) ON CONFLICT DO NOTHING;
+
+ALTER TABLE ac_stripe_invoices ADD COLUMN IF NOT EXISTS charge_id text;
+CREATE UNIQUE INDEX IF NOT EXISTS ac_stripe_invoice_charge ON ac_stripe_invoices(charge_id) WHERE charge_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS ac_stripe_payment_holds (
+ live boolean NOT NULL, charge_id text NOT NULL, event_id text NOT NULL UNIQUE, kind text NOT NULL CHECK(kind IN ('charge.refunded','charge.dispute.created')),
+ created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(live,charge_id)
+);
+INSERT INTO ac_schema_version(version) VALUES(11) ON CONFLICT DO NOTHING;

@@ -56,6 +56,7 @@ type stripeInvoice struct{
  Currency string `json:"currency"`
  Reason string `json:"billing_reason"`
  Paid int64 `json:"amount_paid"`
+ Charge string `json:"charge"`
  OutOfBand bool `json:"paid_out_of_band"`
  Live bool `json:"livemode"`
  Lines struct{
@@ -87,8 +88,9 @@ func stripeEventObject(raw []byte,live bool)(stripeEvent,error){
 func(e *enterprise) stripeApply(ctx context.Context,v stripeEvent)error{
  var invoice stripeInvoice;var deleted stripeSubscription;var subscription,customer string
  switch v.Type{
+ case "charge.refunded","charge.dispute.created":return e.stripePaymentHold(ctx,v)
  case "invoice.payment_succeeded":
-  if json.Unmarshal(v.Data.Object,&invoice)!=nil||invoice.Object!="invoice"||!stripeID(invoice.ID,"in_")||invoice.Live!=v.Live||invoice.Status!="paid"||invoice.OutOfBand||invoice.Paid<1||(invoice.Reason!="subscription_create"&&invoice.Reason!="subscription_cycle")||invoice.Lines.More||len(invoice.Lines.Data)!=1{return reject(422,"Invoice requires manual reconciliation")}
+  if json.Unmarshal(v.Data.Object,&invoice)!=nil||invoice.Object!="invoice"||!stripeID(invoice.ID,"in_")||invoice.Live!=v.Live||invoice.Status!="paid"||invoice.OutOfBand||invoice.Paid<1||!stripeID(invoice.Charge,"ch_")||(invoice.Reason!="subscription_create"&&invoice.Reason!="subscription_cycle")||invoice.Lines.More||len(invoice.Lines.Data)!=1{return reject(422,"Invoice requires manual reconciliation")}
   subscription,customer=invoice.Subscription,invoice.Customer
  case "customer.subscription.deleted":
   if json.Unmarshal(v.Data.Object,&deleted)!=nil||deleted.Object!="subscription"||deleted.Live!=v.Live||deleted.Status!="canceled"{return reject(422,"Cancellation requires manual reconciliation")}
@@ -97,12 +99,14 @@ func(e *enterprise) stripeApply(ctx context.Context,v stripeEvent)error{
  }
  if !stripeID(subscription,"sub_")||!stripeID(customer,"cus_"){return reject(422,"Unrecognized subscription")}
  tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ if v.Type=="invoice.payment_succeeded"{if err=lockStripeCharge(ctx,tx,v.Live,invoice.Charge);err!=nil{return err}}
  var b stripeBinding;var closed bool;var paidThrough time.Time
  err=tx.QueryRowContext(ctx,`SELECT company_id,customer_id,price_id,plan,currency,credits,minimum_paid,live,closed,paid_through
  FROM ac_stripe_bindings WHERE subscription_id=$1 FOR UPDATE`,subscription).Scan(&b.Company,&b.Customer,&b.Price,&b.Plan,&b.Currency,&b.Credits,&b.MinimumPaid,&b.Live,&closed,&paidThrough)
  if errors.Is(err,sql.ErrNoRows){return reject(409,"Subscription not bound; operator reconciliation required")};if err!=nil{return err}
  if b.Live!=v.Live||b.Customer!=customer{return reject(422,"Stripe binding mismatch")}
  if closed{return tx.Commit()} // A delayed invoice must never reopen a canceled subscription.
+ if v.Type=="invoice.payment_succeeded"{var held bool;if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_stripe_payment_holds WHERE live=$1 AND charge_id=$2)",v.Live,invoice.Charge).Scan(&held);err!=nil{return err};if held{return suspendStripePayment(ctx,tx,b.Company,v.ID)}}
  if v.Type=="customer.subscription.deleted"{
   if _,err=tx.ExecContext(ctx,"UPDATE ac_stripe_bindings SET closed=true WHERE subscription_id=$1",subscription);err!=nil{return err}
   if _,err=tx.ExecContext(ctx,"UPDATE ac_entitlements SET status='suspended',updated_at=now() WHERE company_id=$1",b.Company);err!=nil{return err}
@@ -114,8 +118,8 @@ func(e *enterprise) stripeApply(ctx context.Context,v stripeEvent)error{
  // Do not grant retroactive or overlapping service periods. No catch-up credit.
  if !end.After(time.Now())||start.Before(paidThrough){return tx.Commit()}
  if start.After(time.Now().Add(366*24*time.Hour)){return reject(422,"Invoice period requires manual reconciliation")}
- res,err:=tx.ExecContext(ctx,`INSERT INTO ac_stripe_invoices(invoice_id,subscription_id,event_id,period_start,period_end)
- VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,invoice.ID,subscription,v.ID,start,end)
+ res,err:=tx.ExecContext(ctx,`INSERT INTO ac_stripe_invoices(invoice_id,subscription_id,event_id,period_start,period_end,charge_id)
+ VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,invoice.ID,subscription,v.ID,start,end,invoice.Charge)
  if err!=nil{return err};n,err:=res.RowsAffected();if err!=nil{return err};if n==0{return tx.Commit()}
  // Payment does not override an operator suspension. All grants and the
  // invoice receipt commit atomically, even under duplicate event delivery.
