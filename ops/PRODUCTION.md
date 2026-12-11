@@ -44,3 +44,7 @@ Test restoration into a newly created empty database (never the live database). 
 - Isolated arbitrary code execution, resumable tool DAG, cross-provider compensation, external provider and MCP testing.
 - Distributed tracing/OpenTelemetry, production load/chaos tests, backup drills, infrastructure deployment and alerting.
 - Semantic retrieval, marketplace, localization and office designer remain beyond this candidate.
+
+### Scoped administrative writes (RC.2)
+
+Create `agentcorp_tenant_writer` as `NOLOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE` and grant role membership to the actual database runtime account. Enable `AGENTCORP_RLS_WRITES=1` with scoped reads. Department creation, objective/knowledge creation and archival, organization role assignments, and their audit inserts execute in a restricted RLS transaction after locking and rechecking the real actor's membership. Other writes, credential operations and background workers still use the broader runtime account. This is deliberately partial write isolation, not forced RLS across the entire system. Do not expose the release candidate to public traffic.

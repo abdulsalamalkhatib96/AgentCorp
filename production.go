@@ -19,11 +19,12 @@ import (
 
 type deployment struct{
  origin,host,cert,key,process,opsToken string
- credits,rls,rate bool
+ credits,rls,rate,rlsWrites bool
 }
 func deploymentFromEnv(dsn string)(deployment,error){
  d:=deployment{origin:os.Getenv("AGENTCORP_PUBLIC_ORIGIN"),cert:os.Getenv("AGENTCORP_TLS_CERT"),key:os.Getenv("AGENTCORP_TLS_KEY"),process:os.Getenv("AGENTCORP_PROCESS"),opsToken:os.Getenv("AGENTCORP_OPS_TOKEN"),
- credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1"}
+ credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1"}
+ if d.rlsWrites&&!d.rls{return d,errors.New("Scoped writes require scoped reads")}
  if d.process==""{d.process="all"}
  if d.process!="all"&&d.process!="web"&&d.process!="worker"{return d,errors.New("Invalid AGENTCORP_PROCESS")}
  if d.opsToken!=""&&len(d.opsToken)<32{return d,errors.New("Operations token must be at least 32 bytes")}

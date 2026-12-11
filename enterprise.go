@@ -356,7 +356,8 @@ func (e *enterprise) write(ctx context.Context, w http.ResponseWriter, i identit
 	if current != i.role {
 		return reject(403, "Role changed; retry")
 	}
-	if err = fn(tx); err != nil {
+	if e.deploy.rlsWrites&&scopedWriteAction(action){if err=adoptTenantWriter(ctx,tx,i);err!=nil{return err}}
+ if err = fn(tx); err != nil {
 		return err
 	}
 	if err = audit(ctx, tx, i, action, target); err != nil {
@@ -947,6 +948,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
   if err=e.db.QueryRowContext(start,"SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user").Scan(&privileged);err!=nil||privileged{return errors.New("TLS candidate requires a non-superuser, NOBYPASSRLS database runtime role")}
  }
  if deploy.rls{if err=e.installTenantReadPolicies(start);err!=nil{return err}}
+ if deploy.rlsWrites{if err=e.installTenantWritePolicies(start);err!=nil{return err}}
 	if err = e.bootstrap(start, os.Getenv("AGENTCORP_BOOTSTRAP_EMAIL"), os.Getenv("AGENTCORP_BOOTSTRAP_PASSWORD")); err != nil {
 		return err
 	}
