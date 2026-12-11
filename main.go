@@ -389,6 +389,8 @@ func (e *Engine) handler() http.Handler {
 	})
 }
 func main() {
+ if command:=os.Getenv("AGENTCORP_OPERATOR_COMMAND");command!=""{dsn:=os.Getenv("DATABASE_URL");if dsn==""{log.Fatal("Operator command requires DATABASE_URL")};ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel();if err:=runOperator(ctx,dsn,command);err!=nil{log.Fatal(err)};return}
+ if os.Getenv("AGENTCORP_PUBLIC_ORIGIN")!=""&&os.Getenv("DATABASE_URL")==""{log.Fatal("TLS candidate requires PostgreSQL")}
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

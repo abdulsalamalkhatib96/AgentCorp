@@ -1,0 +1,46 @@
+# Production candidate operations
+
+This is a release candidate, not a certification of internet-facing production readiness. Use a private staging network first. The default Compose deployment remains loopback-only. Legacy JSON mode is not a SaaS mode.
+
+## Separate web and worker processes
+
+All processes use the same PostgreSQL database and master key. Set AGENTCORP_PROCESS=web on HTTP replicas and AGENTCORP_PROCESS=worker on worker replicas; all is the local default. The existing database queues use SKIP LOCKED and fenced leases. Unknown remote outcomes are not replayed. Multiple worker processes share queues; there is no external autoscaler or workflow resumption after tools. Use controlled rolling changes and stop older workers before migrating.
+
+For a hardened TLS staging endpoint, set AGENTCORP_PUBLIC_ORIGIN=https://office.example.com:8443, AGENTCORP_PORT=8443, AGENTCORP_BIND=0.0.0.0, AGENTCORP_TLS_CERT and AGENTCORP_TLS_KEY to mounted PEM paths, and all three flags AGENTCORP_ENFORCE_CREDITS=1, AGENTCORP_RLS_READS=1, AGENTCORP_SHARED_RATE_LIMIT=1 on every replica. Use a PostgreSQL connection with sslmode=verify-full and a trusted CA. Terminate TLS in the app; forwarded host, scheme and IP headers are not trusted. This configuration is intentionally not a reverse-proxy recipe. Certificates, firewall, DNS, host and managed database provisioning are operator responsibilities.
+
+Create a dedicated database owner/runtime account (non-superuser, NOBYPASSRLS) for the database, then as DBA create the read role:
+
+```sql
+CREATE ROLE agentcorp_tenant_reader NOLOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT agentcorp_tenant_reader TO agentcorp_runtime;
+```
+
+Replace agentcorp_runtime with your actual runtime role. App startup installs scoped read policies and grants; the runtime still owns the database tables and bypasses RLS for mutations and global worker operations. The restricted reader is used only inside authorized API projection transactions, with transaction-local tenant/user settings and role recheck. It cannot select password hashes, API keys, or MCP bearer tokens. This is defense-in-depth for reads, not complete database isolation; separate writer/worker roles and forced RLS remain required before broad public launch.
+
+## Provision and manage entitlements
+
+Use a trusted operator shell or secret manager; there is no public registration, checkout, payment webhook, or online subscription processor. No credit mutation endpoint is exposed to company users.
+
+- Set AGENTCORP_OPERATOR_COMMAND=provision, AGENTCORP_OPERATOR_EMAIL, AGENTCORP_OPERATOR_PASSWORD and AGENTCORP_OPERATOR_COMPANY_NAME. Run the binary against the configured database and master key. It creates a tenant and initial owner transactionally and returns the company ID. Deliver the initial password privately; change it after first login.
+- Set AGENTCORP_OPERATOR_COMMAND=credit, AGENTCORP_OPERATOR_COMPANY_ID, AGENTCORP_OPERATOR_OPERATION (unique invoice/operation reference), AGENTCORP_OPERATOR_PLAN (trial/starter/business/enterprise), AGENTCORP_OPERATOR_STATUS (active/suspended), AGENTCORP_OPERATOR_CREDITS (0–1,000,000) and AGENTCORP_OPERATOR_VALID_UNTIL (RFC3339 timestamp). Run the binary. The operation is idempotent for identical parameters; conflicting reuse fails. Grants add credits and set plan/status/expiry. To suspend use a new operation ID, zero credits and suspended status.
+- Unset the operator command and its secrets before starting a normal instance.
+
+A credit is a fixed execution unit, not money, tokens, or a priced subscription invoice. In enforced mode each non-demo provider call and remote MCP tools/call consumes one credit atomically before dispatch. Demo runs and built-in artifacts do not consume credits. Zero balance, expired or suspended entitlement prevents new metered calls. An uncertain attempt retains its reservation; no automatic refund or retry. The customer may still pay the external provider separately. Actual USD caps, tax, invoices, refunds, payment processor reconciliation, and real subscription lifecycle integration are not implemented. Plan names are metadata, not distinct feature entitlements.
+
+## Operations
+
+GET /healthz reports process liveness; GET /readyz checks DB and schema version. GET /ops/metrics returns unlabeled aggregate Prometheus-format counters and queue depths only when a configured AGENTCORP_OPS_TOKEN (at least 32 bytes) is supplied as a Bearer token. Never put secrets into URLs. HTTP metrics are process-local; queue depths are shared DB values. Workers without HTTP have no separate metrics endpoint. Shared DB fixed-window limits enforce per-IP API and login limits, plus fleet-wide login cap. Direct peer IP is used, not spoofable forwarded headers. These limits are not a substitute for network DDoS controls or a WAF.
+
+## Backups and restoration
+
+Use a PostgreSQL client matching the server major version, PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSFILE and PGSSLMODE=verify-full, with a private password file and trusted CA. Run sh ops/backup.sh /secure/backup-directory. It creates a custom archive and SHA-256 manifest. Backups contain private company data and must be encrypted at rest/offsite by the operator; the master key must be stored separately in a secure recovery location. Do not commit either to Git. Restrict filesystem access.
+
+Test restoration into a newly created empty database (never the live database). Pre-create the required tenant reader role when restoring a database containing RLS policies. Set AGENTCORP_RESTORE_CONFIRM to the new database name and run sh ops/restore.sh /secure/backup-directory/agentcorp-....dump. The script verifies the checksum, refuses nonempty databases and restores in one transaction without owner/ACL restoration. Reapply reader grants using normal startup, use the original master key, and verify isolation, provider decryption and workflow state. Define retention, RPO/RTO, PITR and restore drills separately.
+
+## Release gates still outstanding
+
+- Forced RLS and separate minimally privileged write and worker DB roles, penetration test, secret rotation, SSO/MFA, account recovery and verified tenant onboarding.
+- True monetary budget reservation tied to verified model prices and max billable usage; payment gateway, subscriptions, webhook reconciliation, invoice/refund/tax support.
+- Isolated arbitrary code execution, resumable tool DAG, cross-provider compensation, external provider and MCP testing.
+- Distributed tracing/OpenTelemetry, production load/chaos tests, backup drills, infrastructure deployment and alerting.
+- Semantic retrieval, marketplace, localization and office designer remain beyond this candidate.
