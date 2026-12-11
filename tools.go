@@ -31,7 +31,8 @@ type toolAccess struct {
 }
 type queuedTool struct {
 	Company, ID, Agent, Connection, Name, Hash, Approver, Lease string
-	Args                                                        json.RawMessage
+	TaskID string
+ Args                                                        json.RawMessage
 }
 type toolQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -299,7 +300,7 @@ func (e *enterprise) claimTool(ctx context.Context) (queuedTool, error) {
 	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tool_calls WHERE status='queued' AND (tool_name<>'workspace.run_python' OR connection_id<>'builtin' OR $2::boolean) ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE ac_tool_calls t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
  FROM candidate c WHERE (t.company_id,t.id)=(c.company_id,c.id)
- RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments`, j.Lease,e.sandbox!=nil).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args)
+ RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments,COALESCE(t.task_id,'')`, j.Lease,e.sandbox!=nil).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args,&j.TaskID)
 	return j, err
 }
 func approvedRole(ctx context.Context, q toolQuery, j queuedTool, lock bool) error {
@@ -488,7 +489,7 @@ func (e *enterprise) toolWorker(ctx context.Context) {
 		_ = e.expireTools(ctx)
 		j, err := e.claimTool(ctx)
 		if err == nil {
-			e.executeTool(ctx, j)
+			start:=time.Now();e.executeTool(ctx, j);correlation:=j.TaskID;if correlation==""{correlation=j.ID};e.traces.record("tool.execute",correlation,5,start,false)
 			continue
 		}
 		select {

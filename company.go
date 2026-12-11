@@ -303,7 +303,7 @@ func(e *enterprise) tickSchedule(ctx context.Context)(bool,error){
 }
 func(e *enterprise) companyWorker(ctx context.Context){
  for ctx.Err()==nil{
-  call,cancel:=context.WithTimeout(ctx,15*time.Second);worked,err:=e.tickSchedule(call);cancel()
+  start:=time.Now();call,cancel:=context.WithTimeout(ctx,15*time.Second);worked,err:=e.tickSchedule(call);cancel();if worked||err!=nil{e.traces.record("schedule.tick","",1,start,err!=nil)}
   if err!=nil{log.Printf("schedule processing failed: %T",err)}
   delay:=5*time.Second;if worked&&err==nil{delay=time.Second}
   select{case <-ctx.Done():return;case <-time.After(delay):}

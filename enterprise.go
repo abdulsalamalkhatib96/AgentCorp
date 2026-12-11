@@ -33,6 +33,7 @@ var enterpriseSchema string
 
 type enterprise struct {
  sandbox sandboxRunner
+ traces *traceSink
  deploy deployment
  counters operationalCounters
 	mcpFactory    func(string, string) *mcpClient
@@ -924,7 +925,7 @@ func (e *enterprise) worker(ctx context.Context) {
 		if _,err:=e.resumeToolMission(ctx);err!=nil{log.Printf("tool resume reconciliation failed: %T",err)}
  j, err := e.claim(ctx)
 		if err == nil {
-			e.executeJob(ctx, j)
+			start:=time.Now();e.executeJob(ctx, j);e.traces.record("mission.execute",j.ID,5,start,false)
 			continue
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -947,6 +948,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
 	}
 	defer e.db.Close()
  e.deploy=deploy
+ trace,err:=configuredTraceSink();if err!=nil{return err};e.traces=trace
  sandbox,err:=sandboxFromEnv();if err!=nil{return err};if sandbox!=nil{e.sandbox=sandbox}
  if deploy.origin!=""{
   var privileged bool
@@ -971,6 +973,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
 	srv := &http.Server{Addr: net.JoinHostPort(bind, port), Handler: e.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second,MaxHeaderBytes:16384,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
 	workerCtx, stop := context.WithCancel(ctx)
 	defer stop()
+ traceCtx,traceStop:=context.WithCancel(context.Background());traceDone:=make(chan struct{});go func(){defer close(traceDone);e.traces.run(traceCtx)}();defer func(){traceStop();<-traceDone}()
 	done := make(chan struct{})
  var workers sync.WaitGroup
  if deploy.process!="web"{

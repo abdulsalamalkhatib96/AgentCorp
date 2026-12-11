@@ -144,7 +144,7 @@ type statusWriter struct{http.ResponseWriter;code int}
 func(w *statusWriter)WriteHeader(code int){if w.code==0{w.code=code;w.ResponseWriter.WriteHeader(code)}}
 func(w *statusWriter)Write(b []byte)(int,error){if w.code==0{w.WriteHeader(200)};return w.ResponseWriter.Write(b)}
 func(e *enterprise) measured(h http.Handler)http.Handler{
- return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){e.counters.requests.Add(1);s:=&statusWriter{ResponseWriter:w};h.ServeHTTP(s,r);if s.code>=500{e.counters.errors.Add(1)}})
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){start:=time.Now();e.counters.requests.Add(1);s:=&statusWriter{ResponseWriter:w};h.ServeHTTP(s,r);if s.code>=500{e.counters.errors.Add(1)};name:=r.Pattern;if name==""{name="HTTP unmatched"};e.traces.record(name,"",2,start,s.code>=500)})
 }
 func(e *enterprise) opsRoutes(m *http.ServeMux){
  m.HandleFunc("GET /healthz",func(w http.ResponseWriter,r *http.Request){w.Header().Set("Cache-Control","no-store");jsonResponse(w,200,map[string]string{"status":"ok"})})
@@ -160,7 +160,8 @@ func(e *enterprise) opsRoutes(m *http.ServeMux){
   var missions,tools,schedules int64
   if err:=e.db.QueryRowContext(ctx,"SELECT (SELECT count(*) FROM ac_tasks WHERE status='queued'),(SELECT count(*) FROM ac_tool_calls WHERE status='queued'),(SELECT count(*) FROM ac_schedules WHERE enabled AND next_run<=now())").Scan(&missions,&tools,&schedules);err!=nil{apiError(w,503,"Metrics unavailable");return}
   w.Header().Set("Cache-Control","no-store");w.Header().Set("Content-Type","text/plain; version=0.0.4")
-  fmt.Fprintf(w,"agentcorp_http_requests_total %d\nagentcorp_http_errors_total %d\nagentcorp_model_credit_denials_total %d\nagentcorp_tool_credit_denials_total %d\nagentcorp_missions_queued %d\nagentcorp_tools_queued %d\nagentcorp_schedules_due %d\n",e.counters.requests.Load(),e.counters.errors.Load(),e.counters.modelDenied.Load(),e.counters.toolDenied.Load(),missions,tools,schedules)
+  if e.traces!=nil{fmt.Fprintf(w,"agentcorp_trace_dropped_total %d\n",e.traces.dropped.Load())}
+ fmt.Fprintf(w,"agentcorp_http_requests_total %d\nagentcorp_http_errors_total %d\nagentcorp_model_credit_denials_total %d\nagentcorp_tool_credit_denials_total %d\nagentcorp_missions_queued %d\nagentcorp_tools_queued %d\nagentcorp_schedules_due %d\n",e.counters.requests.Load(),e.counters.errors.Load(),e.counters.modelDenied.Load(),e.counters.toolDenied.Load(),missions,tools,schedules)
  })
 }
 func(e *enterprise) maintenanceWorker(ctx context.Context){
