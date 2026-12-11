@@ -9,7 +9,8 @@ test('status precedence is derived only from observed activity',()=>{
  assert.equal(statusOf(agent('a','d',{planning:1,approval:1})),'planning');
  assert.equal(statusOf(agent('a','d',{working:1,planning:1})),'working');
  assert.equal(statusOf(agent('a','d',{working:1,collaborating:1})),'collaborating');
- assert.equal(statusOf(agent('a','d',{executing:1,working:1,collaborating:1})),'executing');
+ assert.equal(statusOf(agent('a','d',{meeting:1,working:1})),'meeting');
+ assert.equal(statusOf(agent('a','d',{executing:1,meeting:1,working:1,collaborating:1})),'executing');
 });
 test('department pods are bounded, nonoverlapping and stable',()=>{
  const agents=Array.from({length:PAGE_SIZE},(_,i)=>agent('a'+i,'d'+Math.floor(i/5)));
