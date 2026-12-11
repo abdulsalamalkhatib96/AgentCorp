@@ -54,3 +54,42 @@ CREATE TABLE IF NOT EXISTS ac_agent_memory (
 );
 CREATE INDEX IF NOT EXISTS ac_memory_latest ON ac_agent_memory(company_id,agent_id,created_at DESC);
 INSERT INTO ac_schema_version(version) VALUES(2) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS ac_tool_connections (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, name text NOT NULL,
+ kind text NOT NULL CHECK(kind IN ('builtin','mcp')), alias text NOT NULL DEFAULT '', endpoint text NOT NULL DEFAULT '',
+ encrypted_token bytea NOT NULL, enabled boolean NOT NULL DEFAULT true, PRIMARY KEY(company_id,id)
+);
+CREATE TABLE IF NOT EXISTS ac_tool_catalog (
+ company_id text NOT NULL, connection_id text NOT NULL, name text NOT NULL, schema jsonb NOT NULL,
+ schema_hash text NOT NULL, enabled boolean NOT NULL DEFAULT true,
+ PRIMARY KEY(company_id,connection_id,name),
+ FOREIGN KEY(company_id,connection_id) REFERENCES ac_tool_connections(company_id,id)
+);
+CREATE TABLE IF NOT EXISTS ac_tool_grants (
+ company_id text NOT NULL, agent_id text NOT NULL, connection_id text NOT NULL, tool_name text NOT NULL,
+ PRIMARY KEY(company_id,agent_id,connection_id,tool_name),
+ FOREIGN KEY(company_id,agent_id) REFERENCES ac_agents(company_id,id),
+ FOREIGN KEY(company_id,connection_id,tool_name) REFERENCES ac_tool_catalog(company_id,connection_id,name)
+);
+CREATE TABLE IF NOT EXISTS ac_tool_calls (
+ company_id text NOT NULL, id text NOT NULL, agent_id text NOT NULL, connection_id text NOT NULL, tool_name text NOT NULL,
+ task_id text, node_id text, arguments jsonb NOT NULL, schema_hash text NOT NULL,
+ status text NOT NULL CHECK(status IN ('pending','queued','running','succeeded','failed','unknown','rejected')),
+ approved_by text REFERENCES ac_users(id), lease_token text, lease_until timestamptz, result jsonb,
+ error text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,id), UNIQUE(company_id,task_id,node_id),
+ FOREIGN KEY(company_id,agent_id) REFERENCES ac_agents(company_id,id),
+ FOREIGN KEY(company_id,connection_id,tool_name) REFERENCES ac_tool_catalog(company_id,connection_id,name),
+ FOREIGN KEY(company_id,task_id) REFERENCES ac_tasks(company_id,id),
+ CHECK((status='running')=(lease_token IS NOT NULL AND lease_until IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS ac_tool_calls_queue ON ac_tool_calls(created_at,id) WHERE status='queued';
+CREATE INDEX IF NOT EXISTS ac_tool_calls_lease ON ac_tool_calls(lease_until) WHERE status='running';
+CREATE INDEX IF NOT EXISTS ac_tool_calls_company ON ac_tool_calls(company_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS ac_artifacts (
+ company_id text NOT NULL, id text NOT NULL, call_id text NOT NULL, name text NOT NULL, content text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(company_id,id), UNIQUE(company_id,call_id),
+ FOREIGN KEY(company_id,call_id) REFERENCES ac_tool_calls(company_id,id)
+);
+INSERT INTO ac_schema_version(version) VALUES(3) ON CONFLICT DO NOTHING;
