@@ -36,6 +36,8 @@ type Agent struct {
 var agents = []Agent{{"ceo", "Nova", "Executive planner", "#9b8aff"}, {"research", "Atlas", "Research analyst", "#5fd9cf"}, {"engineer", "Forge", "Solutions engineer", "#68a9ff"}, {"review", "Sage", "Quality reviewer", "#f9b96b"}}
 
 type Step struct {
+ Node string `json:"node,omitempty"`
+ ArtifactType string `json:"artifact_type,omitempty"`
 	Agent  string `json:"agent"`
 	Status string `json:"status"`
 	Output string `json:"output,omitempty"`

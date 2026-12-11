@@ -46,6 +46,7 @@ type enterpriseJob struct {
 	Company string
 	Lease   string
 	Plan    []plannedAgent
+ Advanced *advancedRun
 }
 type apiFailure struct {
 	status  int
@@ -354,7 +355,7 @@ func (e *enterprise) write(ctx context.Context, w http.ResponseWriter, i identit
 	return nil
 }
 func (e *enterprise) createTask(w http.ResponseWriter, r *http.Request, i identity) error {
-	var in struct{ Goal string }
+	var in struct{ Goal string; Advanced *advancedOptions }
 	if err := decodeBody(w, r, &in); err != nil {
 		return err
 	}
@@ -388,7 +389,13 @@ func (e *enterprise) createTask(w http.ResponseWriter, r *http.Request, i identi
 		if len(plan) < 1 || len(plan) > 12 {
 			return reject(409, "Configure 1–12 enabled agents")
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO ac_tasks(company_id,id,created_by,goal,status,plan,steps) VALUES($1,$2,$3,$4,'awaiting_approval',$5::jsonb,$6::jsonb)", i.company, id, i.user, in.Goal, encodeJSON(plan), encodeJSON(steps))
+		var advanced any
+ if in.Advanced!=nil {
+  if err=in.Advanced.normalize(plan);err!=nil{return reject(400,err.Error())}
+  advanced=encodeJSON(advancedRun{Options:*in.Advanced,Events:[]string{}})
+  steps=[]Step{}
+ }
+ _, err = tx.ExecContext(ctx, "INSERT INTO ac_tasks(company_id,id,created_by,goal,status,plan,steps,advanced) VALUES($1,$2,$3,$4,'awaiting_approval',$5::jsonb,$6::jsonb,$7::jsonb)", i.company, id, i.user, in.Goal, encodeJSON(plan), encodeJSON(steps),advanced)
 		return err
 	})
 }
@@ -670,9 +677,15 @@ func (e *enterprise) handler() http.Handler {
 		return nil
 	})
 	tenant("GET /api/state", "read", func(w http.ResponseWriter, r *http.Request, i identity) error {
-		return e.read(r.Context(), w, "SELECT jsonb_build_object('mode','enterprise','role',$2::text,'agents',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'name',a.name,'role',a.role,'color',a.color) ORDER BY a.position,a.id) FROM ac_agents a WHERE a.company_id=$1 AND a.enabled),'[]'),'tasks',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',t.id,'goal',t.goal,'status',t.status,'created',t.created_at,'updated',t.updated_at,'steps',t.steps,'error',t.error) ORDER BY t.created_at DESC) FROM (SELECT * FROM ac_tasks WHERE company_id=$1 ORDER BY created_at DESC LIMIT 100) t),'[]'))", i.company, i.role)
+		return e.read(r.Context(), w, "SELECT jsonb_build_object('mode','enterprise','role',$2::text,'agents',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'name',a.name,'role',a.role,'color',a.color) ORDER BY a.position,a.id) FROM ac_agents a WHERE a.company_id=$1 AND a.enabled),'[]'),'tasks',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',t.id,'goal',t.goal,'status',t.status,'created',t.created_at,'updated',t.updated_at,'steps',t.steps,'advanced',t.advanced,'error',t.error) ORDER BY t.created_at DESC) FROM (SELECT * FROM ac_tasks WHERE company_id=$1 ORDER BY created_at DESC LIMIT 100) t),'[]'))", i.company, i.role)
 	})
 	tenant("POST /api/tasks", "create", e.createTask)
+ tenant("GET /api/enterprise/memory","manage",func(w http.ResponseWriter,r *http.Request,i identity)error{
+  return e.read(r.Context(),w,"SELECT COALESCE(jsonb_agg(jsonb_build_object('agent_id',agent_id,'task_id',task_id,'node_id',node_id,'content',content,'created_at',created_at) ORDER BY created_at DESC),'[]') FROM (SELECT * FROM ac_agent_memory WHERE company_id=$1 ORDER BY created_at DESC LIMIT 100) m",i.company)
+ })
+ tenant("POST /api/enterprise/memory/clear","manage",func(w http.ResponseWriter,r *http.Request,i identity)error{
+  return e.write(r.Context(),w,i,"memory.cleared",i.company,func(tx *sql.Tx)error{return e.clearMemory(r.Context(),tx,i)})
+ })
 	tenant("POST /api/tasks/{id}/{action}", "approve", e.taskAction)
 	tenant("GET /api/enterprise/{resource}", "read", func(w http.ResponseWriter, r *http.Request, i identity) error {
 		queries := map[string]string{
@@ -755,17 +768,18 @@ func (e *enterprise) handler() http.Handler {
 }
 func (e *enterprise) claim(ctx context.Context) (enterpriseJob, error) {
 	j := enterpriseJob{Lease: randomID()}
-	var plan, steps []byte
+	var plan, steps, advanced []byte
 	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tasks WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE ac_tasks t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
- FROM candidate c WHERE t.company_id=c.company_id AND t.id=c.id RETURNING t.company_id,t.id,t.goal,t.status,t.plan,t.steps`, j.Lease).Scan(&j.Company, &j.ID, &j.Goal, &j.Status, &plan, &steps)
+ FROM candidate c WHERE t.company_id=c.company_id AND t.id=c.id RETURNING t.company_id,t.id,t.goal,t.status,t.plan,t.steps,t.advanced`, j.Lease).Scan(&j.Company, &j.ID, &j.Goal, &j.Status, &plan, &steps,&advanced)
 	if err != nil {
 		return j, err
 	}
 	if err = json.Unmarshal(plan, &j.Plan); err != nil {
 		return j, err
 	}
-	err = json.Unmarshal(steps, &j.Steps)
+	if len(advanced)>0 { if err=json.Unmarshal(advanced,&j.Advanced);err!=nil{return j,err} }
+ err = json.Unmarshal(steps, &j.Steps)
 	return j, err
 }
 func (e *enterprise) checkpoint(ctx context.Context, j enterpriseJob, status, message string) error {
@@ -797,7 +811,7 @@ func (e *enterprise) checkpoint(ctx context.Context, j enterpriseJob, status, me
 func (e *enterprise) expire(ctx context.Context) error {
 	// Unknown provider-side outcomes are not replayed automatically. Preserve completed steps.
 	_, err := e.db.ExecContext(ctx, `WITH expired AS (UPDATE ac_tasks SET status='failed',error='Worker lease expired; inspect before retrying',lease_token=NULL,lease_until=NULL,updated_at=now(),
- steps=(SELECT jsonb_agg(CASE WHEN s->>'status'='running' THEN s||'{"status":"failed"}'::jsonb WHEN s->>'status'='pending' THEN s||'{"status":"skipped"}'::jsonb ELSE s END ORDER BY n) FROM jsonb_array_elements(steps) WITH ORDINALITY AS x(s,n))
+ steps=(SELECT COALESCE(jsonb_agg(CASE WHEN s->>'status'='running' THEN s||'{"status":"failed"}'::jsonb WHEN s->>'status'='pending' THEN s||'{"status":"skipped"}'::jsonb ELSE s END ORDER BY n),'[]'::jsonb) FROM jsonb_array_elements(steps) WITH ORDINALITY AS x(s,n))
  WHERE status='running' AND lease_until<=now() RETURNING company_id,id)
  INSERT INTO ac_audit(company_id,action,target_id) SELECT company_id,'task.lease_expired',id FROM expired`)
 	return err
@@ -818,6 +832,7 @@ func (e *enterprise) provider(ctx context.Context, company, id string) (Provider
 	return OpenAIProvider{key: key, model: model, client: &http.Client{Timeout: 85 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 func (e *enterprise) executeJob(ctx context.Context, j enterpriseJob) {
+ if j.Advanced!=nil {e.advancedJob(ctx,j,e.provider);return}
 	if len(j.Plan) == 0 || len(j.Plan) != len(j.Steps) {
 		return
 	}
