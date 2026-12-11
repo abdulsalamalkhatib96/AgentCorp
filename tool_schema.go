@@ -80,7 +80,7 @@ func validateValue(s *toolSchema,v any)error{
   n:=utf8.RuneCountInString(x);if s.MinLength!=nil&&n<*s.MinLength||s.MaxLength!=nil&&n>*s.MaxLength{return errors.New("String length out of range")}
  case "number","integer":
   x,ok:=v.(json.Number);if !ok{return errors.New("Expected number")};n,err:=x.Float64()
-  if err!=nil||math.IsInf(n,0)||math.IsNaN(n)||s.Type=="integer"&&math.Trunc(n)!=n||s.Minimum!=nil&&n<*s.Minimum||s.Maximum!=nil&&n>*s.Maximum{return errors.New("Numeric constraint failed")}
+  if err!=nil||math.IsInf(n,0)||math.IsNaN(n)||s.Type=="integer"&&(math.Trunc(n)!=n||math.Abs(n)>9007199254740991)||s.Minimum!=nil&&n<*s.Minimum||s.Maximum!=nil&&n>*s.Maximum{return errors.New("Numeric constraint failed")}
  case "boolean":if _,ok:=v.(bool);!ok{return errors.New("Expected boolean")}
  case "null":if v!=nil{return errors.New("Expected null")}
  default:return errors.New("Unknown schema")

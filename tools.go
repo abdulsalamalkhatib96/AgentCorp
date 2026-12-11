@@ -210,8 +210,8 @@ func(e *enterprise) executeTool(ctx context.Context,j queuedTool){
  if _,err=e.checkDispatch(call,e.db,j,false);err!=nil||configuredMCP()[a.alias]!=a.endpoint{done("failed","Tool permission revoked before dispatch",nil);return}
  result,err:=c.call(call,j.Name,j.Args)
  if err!=nil||len(result)>65536{done("unknown","Remote outcome uncertain; inspect externally, do not retry blindly",nil);return}
- var parsed struct{IsError bool `json:"isError"`}
- if json.Unmarshal(result,&parsed)!=nil||len(result)==0||result[0]!='{'{done("unknown","Invalid remote result",nil);return}
+ var parsed struct{IsError bool `json:"isError"`; Content []json.RawMessage `json:"content"`; Structured json.RawMessage `json:"structuredContent"`}
+ if json.Unmarshal(result,&parsed)!=nil||(parsed.Content==nil&&len(parsed.Structured)==0){done("unknown","Invalid remote result",nil);return}
  if parsed.IsError{done("failed","Remote tool reported an error; side effects may still exist",result);return}
  done("succeeded","",result)
 }

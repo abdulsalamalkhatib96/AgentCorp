@@ -924,7 +924,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
  workers.Add(2)
  go func(){defer workers.Done();e.worker(workerCtx)}()
  go func(){defer workers.Done();e.toolWorker(workerCtx)}()
- go func(){workers.Wait();close(done)}()()
+ go func(){workers.Wait();close(done)}()
 	go func() {
 		<-workerCtx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
