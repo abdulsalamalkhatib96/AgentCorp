@@ -31,7 +31,7 @@ func(e *enterprise) stripePaymentHold(ctx context.Context,v stripeEvent)error{
   if obj.Object!="charge"||obj.Refunded<=0{return reject(422,"Refund event requires reconciliation")};charge=obj.ID
  }else if obj.Object!="dispute"||!stripeID(obj.ID,"dp_"){return reject(422,"Dispute event requires reconciliation")}
  if !stripeID(charge,"ch_"){return reject(422,"Invalid charge")}
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ tx,err:=e.beginBillingTx(ctx);if err!=nil{return err};defer tx.Rollback()
  if err=lockStripeCharge(ctx,tx,v.Live,charge);err!=nil{return err}
  // Store before lookup so refund/dispute before invoice delivery is not lost.
  res,err:=tx.ExecContext(ctx,"INSERT INTO ac_stripe_payment_holds(live,charge_id,event_id,kind) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",v.Live,charge,v.ID,v.Type)

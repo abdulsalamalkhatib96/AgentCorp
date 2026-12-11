@@ -19,6 +19,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       AGENTCORP_TEST_SCOPED_WORKERS: '1'
+      AGENTCORP_TEST_SCOPED_RUNTIME: '1'
       AGENTCORP_TEST_DATABASE_URL: postgres://agentcorp:ci-only-password@localhost:5432/agentcorp_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +37,7 @@ jobs:
       - name: Verify Go formatting
         run: |
           gofmt -w *.go
-          for path in company.go company_test.go enterprise.go office.go production.go production_test.go main.go tools.go advanced.go resume.go resume_test.go tenant_write.go tenant_write_test.go model_budget.go model_budget_test.go sandbox.go sandbox_test.go compensation.go stripe.go stripe_test.go stripe_hold.go telemetry.go telemetry_test.go tenant_worker.go tenant_worker_test.go saga.go saga_test.go enterprise_test.go; do
+          for path in company.go company_test.go enterprise.go office.go production.go production_test.go main.go tools.go advanced.go resume.go resume_test.go tenant_write.go tenant_write_test.go model_budget.go model_budget_test.go sandbox.go sandbox_test.go compensation.go stripe.go stripe_test.go stripe_hold.go telemetry.go telemetry_test.go tenant_worker.go tenant_worker_test.go saga.go saga_test.go enterprise_test.go runtime_roles.go runtime_roles_test.go; do
             if [ -f "$path" ]; then printf 'FORMATTED:%s:' "$path"; base64 -w0 "$path"; printf '\n'; fi
           done
       - run: go vet ./...

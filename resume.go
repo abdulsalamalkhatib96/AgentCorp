@@ -46,16 +46,17 @@ func(e *enterprise) suspendToolMission(ctx context.Context,j enterpriseJob,node 
 // Only the reconciliation transaction can mark a graph resumable. A failed,
 // rejected or unknown call fails the mission without replay or downstream work.
 func(e *enterprise) resumeToolMission(ctx context.Context)(bool,error){
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return false,err};defer tx.Rollback()
+ tx,err:=e.beginDispatcherTx(ctx);if err!=nil{return false,err};defer tx.Rollback()
  var company,id,node,callID,status string
  var stepsRaw,advancedRaw,result []byte
- err=tx.QueryRowContext(ctx,`SELECT t.company_id,t.id,t.steps,t.advanced,c.node_id,c.id,c.status,c.result
+ err=tx.QueryRowContext(ctx,`SELECT t.company_id,t.id,c.node_id,c.id,c.status
  FROM ac_tasks t JOIN ac_tool_calls c ON (c.company_id,c.task_id)=(t.company_id,t.id)
  WHERE t.status='waiting_tools' AND c.status IN ('succeeded','failed','unknown','rejected')
  AND EXISTS(SELECT 1 FROM jsonb_array_elements(t.steps) s WHERE s->>'node'=c.node_id AND s->>'status'='waiting_tool')
- ORDER BY t.updated_at,t.id FOR UPDATE OF t SKIP LOCKED LIMIT 1`).Scan(&company,&id,&stepsRaw,&advancedRaw,&node,&callID,&status,&result)
+ ORDER BY t.updated_at,t.id FOR UPDATE OF t SKIP LOCKED LIMIT 1`).Scan(&company,&id,&node,&callID,&status)
  if errors.Is(err,sql.ErrNoRows){return false,nil};if err!=nil{return false,err}
  if err=e.adoptWorker(ctx,tx,company);err!=nil{return false,err}
+ if err=tx.QueryRowContext(ctx,"SELECT t.steps,t.advanced,c.result FROM ac_tasks t JOIN ac_tool_calls c ON c.company_id=t.company_id AND c.task_id=t.id WHERE t.company_id=$1 AND t.id=$2 AND c.id=$3",company,id,callID).Scan(&stepsRaw,&advancedRaw,&result);err!=nil{return false,err}
  var steps []Step;var run advancedRun
  if json.Unmarshal(stepsRaw,&steps)!=nil||json.Unmarshal(advancedRaw,&run)!=nil{return false,errors.New("Invalid suspended workflow")}
  index:=-1;waiting:=0

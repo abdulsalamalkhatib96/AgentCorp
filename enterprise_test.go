@@ -73,6 +73,7 @@ func testEnterprise(t *testing.T) *enterprise {
  t.Fatal(err)
  }
  if os.Getenv("AGENTCORP_TEST_SCOPED_WORKERS")=="1"{enableWorkerScope(t,e,ctx)}
+ if os.Getenv("AGENTCORP_TEST_SCOPED_RUNTIME")=="1"{enableRuntimeScope(t,e,ctx)}
  return e
 }
 

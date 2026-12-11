@@ -298,11 +298,13 @@ func (e *enterprise) toolRoutes(tenant tenantRoute) {
 }
 func (e *enterprise) claimTool(ctx context.Context) (queuedTool, error) {
 	j := queuedTool{Lease: randomID()}
-	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT q.company_id,q.id FROM ac_tool_calls q WHERE q.status='queued' AND (q.tool_name<>'workspace.run_python' OR q.connection_id<>'builtin' OR $2::boolean)`+sagaClaimGuard+` ORDER BY q.created_at,q.id FOR UPDATE OF q SKIP LOCKED LIMIT 1)
+	tx,err:=e.beginDispatcherTx(ctx);if err!=nil{return j,err};defer tx.Rollback()
+ err = tx.QueryRowContext(ctx, `WITH candidate AS (SELECT q.company_id,q.id FROM ac_tool_calls q WHERE q.status='queued' AND (q.tool_name<>'workspace.run_python' OR q.connection_id<>'builtin' OR $2::boolean)`+sagaClaimGuard+` ORDER BY q.created_at,q.id FOR UPDATE OF q SKIP LOCKED LIMIT 1)
  UPDATE ac_tool_calls t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
  FROM candidate c WHERE (t.company_id,t.id)=(c.company_id,c.id)
- RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments,COALESCE(t.task_id,'')`, j.Lease,e.sandbox!=nil).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args,&j.TaskID)
-	return j, err
+ RETURNING t.company_id,t.id`,j.Lease,e.sandbox!=nil).Scan(&j.Company,&j.ID)
+ if err!=nil{return j,err};if err=e.adoptWorker(ctx,tx,j.Company);err!=nil{return j,err}
+ if err=tx.QueryRowContext(ctx,"SELECT agent_id,connection_id,tool_name,schema_hash,approved_by,arguments,COALESCE(task_id,'') FROM ac_tool_calls WHERE company_id=$1 AND id=$2",j.Company,j.ID).Scan(&j.Agent,&j.Connection,&j.Name,&j.Hash,&j.Approver,&j.Args,&j.TaskID);err!=nil{return j,err};return j,tx.Commit()
 }
 func approvedRole(ctx context.Context, q toolQuery, j queuedTool, lock bool) error {
 	query := "SELECT role FROM ac_memberships WHERE company_id=$1 AND user_id=$2"
@@ -485,10 +487,9 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
  done("succeeded", "", result)
 }
 func (e *enterprise) expireTools(ctx context.Context) error {
-	_, err := e.db.ExecContext(ctx, `WITH expired AS (UPDATE ac_tool_calls SET status='unknown',error='Worker lease expired; inspect outcome before retrying',lease_token=NULL,lease_until=NULL,updated_at=now()
+	return e.dispatchExec(ctx, `WITH expired AS (UPDATE ac_tool_calls SET status='unknown',error='Worker lease expired; inspect outcome before retrying',lease_token=NULL,lease_until=NULL,updated_at=now()
  WHERE status='running' AND lease_until<=now() RETURNING company_id,id)
  INSERT INTO ac_audit(company_id,action,target_id) SELECT company_id,'tool.lease_expired',id FROM expired`)
-	return err
 }
 func (e *enterprise) toolWorker(ctx context.Context) {
 	for ctx.Err() == nil {

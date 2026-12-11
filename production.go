@@ -19,7 +19,7 @@ import (
 
 type deployment struct{
  origin,host,cert,key,process,opsToken string
- credits,rls,rate,rlsWrites,rlsWorkers,modelBudget bool
+ credits,rls,rate,rlsWrites,rlsWorkers,rlsRuntime,modelBudget bool
  modelRates map[string]modelRateCeiling
  mcpRates map[string]map[string]int64
  stripeSecret string
@@ -29,6 +29,8 @@ func deploymentFromEnv(dsn string)(deployment,error){
  d:=deployment{origin:os.Getenv("AGENTCORP_PUBLIC_ORIGIN"),cert:os.Getenv("AGENTCORP_TLS_CERT"),key:os.Getenv("AGENTCORP_TLS_KEY"),process:os.Getenv("AGENTCORP_PROCESS"),opsToken:os.Getenv("AGENTCORP_OPS_TOKEN"),
  credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1",modelBudget:os.Getenv("AGENTCORP_ENFORCE_MODEL_BUDGET")=="1"}
  d.rlsWorkers=os.Getenv("AGENTCORP_RLS_WORKERS")=="1"
+ d.rlsRuntime=os.Getenv("AGENTCORP_RLS_RUNTIME")=="1"
+ if d.rlsRuntime&&!d.rlsWorkers{return d,errors.New("Runtime roles require scoped workers")}
  if d.rlsWorkers&&!d.rls{return d,errors.New("Scoped workers require scoped reads")}
  d.stripeSecret=os.Getenv("AGENTCORP_STRIPE_WEBHOOK_SECRET");d.stripeLive=os.Getenv("AGENTCORP_STRIPE_LIVE")=="1"
  if d.stripeSecret!=""{if !strings.HasPrefix(d.stripeSecret,"whsec_")||len(d.stripeSecret)<20||!d.credits{return d,errors.New("Stripe webhook requires signing secret and credit enforcement")};if d.stripeLive&&d.origin==""{return d,errors.New("Live Stripe requires explicit TLS origin")}}
@@ -42,7 +44,7 @@ func deploymentFromEnv(dsn string)(deployment,error){
   if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.User!=nil||u.Path!=""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.Opaque!=""||u.Host!=strings.ToLower(u.Host){return d,errors.New("Public origin must be canonical HTTPS origin without trailing slash")}
   d.host=u.Host
   if d.process!="worker"&&(d.cert==""||d.key==""){return d,errors.New("Direct TLS certificate and key required")}
-  if !d.credits||!d.rls||!d.rate{return d,errors.New("TLS candidate requires credit enforcement, scoped reads and shared rate limits")}
+  if !d.credits||!d.rls||!d.rate||!d.rlsWrites||!d.rlsWorkers||!d.rlsRuntime||!d.modelBudget{return d,errors.New("TLS candidate requires all scoped roles, credit/cost enforcement and shared rate limits")}
   db,err:=url.Parse(dsn);if err!=nil||(db.Scheme!="postgres"&&db.Scheme!="postgresql")||db.Query().Get("sslmode")!="verify-full"{return d,errors.New("TLS candidate requires PostgreSQL sslmode=verify-full")}
  }
  return d,nil
@@ -207,7 +209,7 @@ func(p meteredProvider)Run(ctx context.Context,a Agent,goal string,prior []Step)
 type entitlementGrant struct{Company,Operation,Plan,Status string;Credits int64;Until time.Time}
 func(e *enterprise) grantCredits(ctx context.Context,g entitlementGrant)error{
  if !companyID(g.Company)||!validText(g.Operation,3,120)||g.Credits<0||g.Credits>1000000||g.Until.IsZero()||(g.Status!="active"&&g.Status!="suspended")||(g.Plan!="trial"&&g.Plan!="starter"&&g.Plan!="business"&&g.Plan!="enterprise"){return errors.New("Invalid entitlement grant")}
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ tx,err:=e.beginBillingTx(ctx);if err!=nil{return err};defer tx.Rollback()
  res,err:=tx.ExecContext(ctx,"INSERT INTO ac_credit_grants(company_id,id,credits,plan,status,valid_until) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",g.Company,g.Operation,g.Credits,g.Plan,g.Status,g.Until)
  if err!=nil{return err};n,err:=res.RowsAffected();if err!=nil{return err}
  if n==0{
@@ -238,6 +240,7 @@ func(e *enterprise) provisionTenant(ctx context.Context,email,password,name stri
 }
 func runOperator(ctx context.Context,dsn,command string)error{
  e,err:=openEnterprise(ctx,dsn,os.Getenv("AGENTCORP_MASTER_KEY"));if err!=nil{return err};defer e.db.Close()
+ e.deploy.rlsRuntime=os.Getenv("AGENTCORP_RLS_RUNTIME")=="1"
  switch command{
  case "provision":
   id,err:=e.provisionTenant(ctx,os.Getenv("AGENTCORP_OPERATOR_EMAIL"),os.Getenv("AGENTCORP_OPERATOR_PASSWORD"),os.Getenv("AGENTCORP_OPERATOR_COMPANY_NAME"))
