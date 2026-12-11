@@ -438,8 +438,8 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 	credit:=""
  if e.deploy.credits{credit,err=e.reserveCredit(call,j.Company,"mcp",j.ID);if err!=nil{e.counters.toolDenied.Add(1);done("failed","Execution credits unavailable",nil);return}}
  result, err := c.call(call, j.Name, j.Args)
- e.settleCredit(call,j.Company,credit,err==nil,0)
-	if err != nil || len(result) > 65536 {
+ if err != nil || len(result) > 65536 {
+ e.settleCredit(call,j.Company,credit,false,0)
 		done("unknown", "Remote outcome uncertain; inspect externally, do not retry blindly", nil)
 		return
 	}
@@ -449,14 +449,17 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 		Structured json.RawMessage   `json:"structuredContent"`
 	}
 	if json.Unmarshal(result, &parsed) != nil || (parsed.Content == nil && len(parsed.Structured) == 0) {
-		done("unknown", "Invalid remote result", nil)
+		e.settleCredit(call,j.Company,credit,false,0)
+ done("unknown", "Invalid remote result", nil)
 		return
 	}
 	if parsed.IsError {
-		done("failed", "Remote tool reported an error; side effects may still exist", result)
+		e.settleCredit(call,j.Company,credit,false,0)
+ done("failed", "Remote tool reported an error; side effects may still exist", result)
 		return
 	}
-	done("succeeded", "", result)
+	e.settleCredit(call,j.Company,credit,true,0)
+ done("succeeded", "", result)
 }
 func (e *enterprise) expireTools(ctx context.Context) error {
 	_, err := e.db.ExecContext(ctx, `WITH expired AS (UPDATE ac_tool_calls SET status='unknown',error='Worker lease expired; inspect outcome before retrying',lease_token=NULL,lease_until=NULL,updated_at=now()

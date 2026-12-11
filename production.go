@@ -46,7 +46,7 @@ func(e *enterprise) installTenantReadPolicies(ctx context.Context)error{
  tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
  if _,err=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(42010001)");err!=nil{return err}
  var safe bool
- if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1 AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcanlogin AND NOT rolcreaterole AND NOT rolcreatedb)",tenantReader).Scan(&safe);err!=nil{return err}
+ if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1 AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcanlogin AND NOT rolcreaterole AND NOT rolcreatedb AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid))",tenantReader).Scan(&safe);err!=nil{return err}
  if !safe{return errors.New("Create dedicated NOLOGIN NOBYPASSRLS agentcorp_tenant_reader role first")}
  var schema string;if err=tx.QueryRowContext(ctx,"SELECT current_schema()").Scan(&schema);err!=nil{return err}
  if _,err=tx.ExecContext(ctx,"GRANT USAGE ON SCHEMA "+quoteSQLIdentifier(schema)+" TO "+tenantReader);err!=nil{return err}
@@ -63,7 +63,9 @@ func(e *enterprise) installTenantReadPolicies(ctx context.Context)error{
   if table=="ac_memberships"{predicate="company_id="+companyExpr}
   if table=="ac_companies"{predicate="id="+companyExpr+" AND "+memberExpr}
   if table=="ac_users"{predicate=memberExpr+" AND EXISTS(SELECT 1 FROM ac_memberships m2 WHERE m2.company_id="+companyExpr+" AND m2.user_id=ac_users.id)"}
-  if _,err=tx.ExecContext(ctx,"CREATE POLICY agentcorp_read_scope ON "+name+" FOR SELECT TO "+tenantReader+" USING ("+predicate+")");err!=nil{return err}
+  if _,err=tx.ExecContext(ctx,"DROP POLICY IF EXISTS agentcorp_read_permissive ON "+name);err!=nil{return err}
+  if _,err=tx.ExecContext(ctx,"CREATE POLICY agentcorp_read_permissive ON "+name+" FOR SELECT TO "+tenantReader+" USING (true)");err!=nil{return err}
+  if _,err=tx.ExecContext(ctx,"CREATE POLICY agentcorp_read_scope ON "+name+" AS RESTRICTIVE FOR SELECT TO "+tenantReader+" USING ("+predicate+")");err!=nil{return err}
   // Explicitly deny secrets even if a future read projection accidentally selects them.
   cols:=""
   switch table{
@@ -77,6 +79,10 @@ func(e *enterprise) installTenantReadPolicies(ctx context.Context)error{
  }
  if _,err=tx.ExecContext(ctx,"SET LOCAL ROLE "+tenantReader);err!=nil{return errors.New("Runtime database role cannot assume tenant reader")}
  var bypass bool;if err=tx.QueryRowContext(ctx,"SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user").Scan(&bypass);err!=nil||bypass{return errors.New("Unsafe tenant reader role")}
+ for _,pair:=range [][2]string{{"ac_users","password_hash"},{"ac_providers","encrypted_key"},{"ac_tool_connections","encrypted_token"}}{
+  var unsafe bool
+  if err=tx.QueryRowContext(ctx,"SELECT has_column_privilege($1,$2,'SELECT')",quoteSQLIdentifier(schema)+"."+quoteSQLIdentifier(pair[0]),pair[1]).Scan(&unsafe);err!=nil||unsafe{return errors.New("Tenant reader has unsafe secret access")}
+ }
  if _,err=tx.ExecContext(ctx,"RESET ROLE");err!=nil{return err}
  return tx.Commit()
 }

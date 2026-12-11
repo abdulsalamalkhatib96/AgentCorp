@@ -1,4 +1,4 @@
-# AgentCorp HQ — v0.6.0 Autonomous Company (development preview)
+# AgentCorp HQ — v1.0.0-rc.1 SaaS Platform (release candidate)
 
 AgentCorp is a local AI workforce control room. This branch introduces a PostgreSQL-backed enterprise mode while preserving the v0.1 local JSON demo. The new 3D headquarters uses Three.js/WebGL 2; the original Canvas office remains available as a fallback.
 
@@ -114,3 +114,7 @@ Create objectives with a completed-mission target. Delegate to a managed departm
 Meetings: select 2–6 enabled participants and chair, submit, approve the linked mission in Company strategy or Mission control. Each participant receives prior contributions in sequence, then the chair generates structured minutes and up to five proposed decisions assigned to existing managed departments. Decisions cannot authorize tools; a human delegates or rejects each pending decision once. Delegation creates an approval-gated follow-up mission. Demo participation disables actionable decisions. Transcripts and minutes persist; the 3D office reflects active meeting participants. No real-time voice, open-ended conversational rounds, or automatic approval of decisions.
 
 Schedules: fixed UTC elapsed intervals (60–43200 minutes), first occurrence now or specified RFC3339 timestamp, 1–30 occurrences, at most 20 enabled schedules/company. Owner-only explicit auto-queue policy permits model execution under the above limits, never tools or memory. Otherwise each occurrence awaits approval. A durable scheduler uses transactional row locks, unique occurrence keys, a current membership recheck, and department/knowledge validation. It coalesces missed times and skips overlapping active occurrences. Invalid configuration pauses the schedule; administrators can disable future runs, not cancel already created tasks. No cron/RRULE/timezone-specific recurrence or hard monetary budget. Local preview only; auto execution may cost money. Stop old workers before schema version 5 upgrade.
+
+## SaaS release candidate (v1.0.0-rc.1)
+
+Adds operator-managed tenant provisioning, time-limited entitlements and prepaid execution credits with atomic reservations; a tenant billing/usage dashboard at /billing.html; shared PostgreSQL rate limits; restricted RLS read projections; explicit direct TLS staging configuration; separate web/worker modes; health, readiness and protected operational metrics; backup/restore scripts. These are production-oriented foundations, not a general availability release. See [operations guide](ops/PRODUCTION.md) for setup, security boundaries and remaining release gates. Local preview remains the default.

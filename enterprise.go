@@ -291,7 +291,8 @@ func (e *enterprise) login(w http.ResponseWriter, r *http.Request) error {
 	e.loginAttempts++
 	e.loginMu.Unlock()
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if !validEmail(email) || !validPassword(in.Password) {
+ if e.deploy.rate&&validEmail(email){ok,err:=e.consumeRate(r.Context(),"login-account:"+digest(email),12);if err!=nil{return reject(503,"Rate limiter unavailable")};if !ok{w.Header().Set("Retry-After","60");return reject(429,"Too many sign-in attempts")}}
+ if !validEmail(email) || !validPassword(in.Password) {
 		return reject(401, "Invalid credentials")
 	}
 	tx, err := e.db.BeginTx(r.Context(), nil)
@@ -559,7 +560,8 @@ func (e *enterprise) handler() http.Handler {
 			if !allowed(i.role, permission) {
 				return reject(403, "Permission denied")
 			}
-			return fn(w, r.WithContext(withTenant(r.Context(),i)), i)
+			if e.deploy.rate{ok,err:=e.consumeRate(r.Context(),"tenant:"+i.company,600);if err!=nil{return reject(503,"Rate limiter unavailable")};if !ok{w.Header().Set("Retry-After","60");return reject(429,"Company request limit reached")}}
+ return fn(w, r.WithContext(withTenant(r.Context(),i)), i)
 		})
 	}
 	e.opsRoutes(m)
@@ -934,6 +936,10 @@ func runEnterprise(ctx context.Context, dsn string) error {
 	}
 	defer e.db.Close()
  e.deploy=deploy
+ if deploy.origin!=""{
+  var privileged bool
+  if err=e.db.QueryRowContext(start,"SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user").Scan(&privileged);err!=nil||privileged{return errors.New("TLS candidate requires a non-superuser, NOBYPASSRLS database runtime role")}
+ }
  if deploy.rls{if err=e.installTenantReadPolicies(start);err!=nil{return err}}
 	if err = e.bootstrap(start, os.Getenv("AGENTCORP_BOOTSTRAP_EMAIL"), os.Getenv("AGENTCORP_BOOTSTRAP_PASSWORD")); err != nil {
 		return err
