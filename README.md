@@ -1,4 +1,4 @@
-# AgentCorp HQ — v0.3.0 Advanced Multi-Agent Engine (development preview)
+# AgentCorp HQ — v0.4.0 Real Execution & MCP Integrations (development preview)
 
 AgentCorp is a local AI workforce control room. This branch introduces a PostgreSQL-backed enterprise mode while preserving the v0.1 local JSON demo. The office remains an isometric Canvas projection; it is not yet a WebGL-based 3D simulation.
 
@@ -60,7 +60,7 @@ Set AGENTCORP_TEST_DATABASE_URL to a disposable PostgreSQL URL to run enterprise
 
 ## Scope and limitations
 
-This is a development foundation, not an internet-facing enterprise SaaS. Before production: HTTPS and deployment-aware rate limiting, DB RLS defense-in-depth, invitation and recovery workflows, secrets rotation, per-tenant usage/budget enforcement and quotas, paginated histories, migration versioning and upgrade strategy, backup/restore drills, dependency/security audits, full CRUD and multilingual UI, observability, multi-worker operational validation and end-to-end browser tests. External tools, MCP and 3D expansion remain future phases.
+This is a development foundation, not an internet-facing enterprise SaaS. Before production: HTTPS and deployment-aware rate limiting, DB RLS defense-in-depth, invitation and recovery workflows, secrets rotation, per-tenant usage/budget enforcement and quotas, paginated histories, migration versioning and upgrade strategy, backup/restore drills, dependency/security audits, full CRUD and multilingual UI, observability, multi-worker operational validation and end-to-end browser tests. 3D expansion and isolated general-purpose execution remain future phases.
 
 ## Advanced missions (v0.3)
 
@@ -73,4 +73,24 @@ Enterprise mode offers optional dynamic multi-agent workflows. Choose a planner 
 - Mission details display dependency list, usage and replan events. No visual DAG editor yet.
 - Schema version 2 adds advanced state and memory. Stop older workers before upgrading. Existing tasks remain sequential.
 
-Tests use mocked models and PostgreSQL, not real paid API calls. Browser visual E2E remains unverified. External execution, arbitrary goal-wide replanning and general typed collection fan-out are future work.
+Tests use mocked models and PostgreSQL, not real paid API calls. Browser visual E2E remains unverified. Arbitrary goal-wide replanning and general typed collection fan-out are future work.
+
+## Real execution and MCP (v0.4)
+
+Open Enterprise settings → Tool control center. Each company has a built-in workspace.write_artifact tool that creates a durable text artifact in PostgreSQL, not a host filesystem file. No grant is enabled by default. An owner/admin grants an exact tool to an enabled employee, proposes exact JSON arguments, then separately approves the call. Approved calls enter an independent durable queue. Reject pending/queued calls or revoke grants/disable connections to prevent subsequent dispatches. Already dispatched requests cannot be undone.
+
+### Remote MCP
+
+Set AGENTCORP_MCP_ENDPOINTS to a JSON object of aliases and exact HTTPS endpoints (e.g. {"my-server":"https://mcp.example.com/mcp"}). Use your own trusted endpoint; example is not a real server. Restart after configuration changes. No URL supplied by a model or ordinary tenant is used. In Tool control center select the alias, enter an optional bearer credential and connect. Discovery uses initialize, notifications/initialized and tools/list. Supported revisions are 2025-03-26, 2025-06-18 and 2025-11-25 handshake-era Streamable HTTP, with bounded JSON/SSE response handling, optional session header and up to three catalog pages/100 tools. The 2026 stateless revision, stdio, OAuth discovery/refresh, resources, prompts, sampling, elicitation, server callbacks and session termination are not supported. No automatic HTTP redirects/proxies; port 443 and public IPv4 DNS answers only; dial a checked address with TLS hostname verification. An operator-controlled trusted server can itself perform any actions it exposes; this is not an isolation guarantee on the remote service.
+
+Only supported strict JSON Schema object contracts are imported (nested typed properties, required fields, arrays, enum, primitive constraints). Unsupported keywords/open objects are rejected or omitted; unknown arguments are always rejected. On execution, rediscover and compare the approved schema hash before dispatch. Credentials encrypted with AES-GCM, never returned by the API; replace by registering a new connection and disabling the old one. Do not put secrets in tool arguments/results, which are visible to company administrators and proposal artifacts may be visible in mission history.
+
+### AI integration
+
+Advanced missions may explicitly enable tool proposals. The live planner can choose a leaf tool_request node only; its assigned employee receives its current granted tools and generates exact structured arguments. Validated proposals are inserted in the same transaction as mission completion. Mission approval does not authorize external effects; the tool call still needs its own human approval. A completed mission means proposals were prepared, not executed. Tool results and artifacts appear in Tool control center; they do not automatically resume the DAG or become model input. Demo does not generate tool proposals. Manual proposals work without a paid model.
+
+### Execution safety
+
+Durable SKIP LOCKED queue, fenced leases, immutable arguments, transactional state/audit, live grant and approver membership rechecks, per-company active queue cap, bounded I/O and timeout. Internal artifact creation and success transition share a transaction. Ambiguous remote outcomes and expired leases are marked unknown; never automatically retried. Remote tools may have side effects even if they report an error. No arbitrary shell, host filesystem, Docker execution or generalized sandbox. No exactly-once guarantee for remote side effects. All external operations require human approval. In-flight revocation cannot undo dispatch; remote schema changes require re-registration/new proposal. No generic rollback or compensation.
+
+Schema version 3 adds tool tables and seeds the built-in catalog for new/existing companies. Stop older instances before upgrade. Local-only development preview: not production-ready. Tests use local mock MCP servers and PostgreSQL, not real third-party credentials or paid models.
