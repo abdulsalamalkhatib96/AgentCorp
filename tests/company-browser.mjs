@@ -50,6 +50,10 @@ try{
  await page.setViewportSize({width:390,height:844});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'mobile horizontal overflow');
  await page.screenshot({path:'test-results/company-mobile.png',fullPage:true});
+ await page.goto(base+'/billing.html');
+ await page.locator('#workspace').waitFor();
+ assert.match(await page.locator('#metrics').textContent(),/Model reservation balance/);
+ assert.match(await page.locator('#ledger').textContent(),/No recorded dispatches/);
  assert.deepEqual(errors,[]);
  console.log('Company browser verified: sign-in, hierarchy, objective, knowledge, delegation, meeting and responsive layout.');
 }finally{await browser.close()}
