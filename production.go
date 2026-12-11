@@ -44,7 +44,7 @@ type tenantContextKey struct{}
 func withTenant(ctx context.Context,i identity)context.Context{return context.WithValue(ctx,tenantContextKey{},i)}
 const tenantReader="agentcorp_tenant_reader"
 func quoteSQLIdentifier(s string)string{return "\""+strings.ReplaceAll(s,"\"","\"\"")+"\""}
-var tenantReadTables=[]string{"ac_memberships","ac_companies","ac_departments","ac_agents","ac_providers","ac_tasks","ac_agent_memory","ac_audit","ac_tool_connections","ac_tool_catalog","ac_tool_grants","ac_tool_calls","ac_artifacts","ac_org_roles","ac_objectives","ac_knowledge","ac_goal_tasks","ac_meetings","ac_decisions","ac_schedules","ac_schedule_runs","ac_entitlements","ac_usage_ledger","ac_model_budgets"}
+var tenantReadTables=[]string{"ac_memberships","ac_companies","ac_departments","ac_agents","ac_providers","ac_tasks","ac_agent_memory","ac_audit","ac_tool_connections","ac_tool_catalog","ac_tool_grants","ac_tool_calls","ac_artifacts","ac_org_roles","ac_objectives","ac_knowledge","ac_goal_tasks","ac_meetings","ac_decisions","ac_schedules","ac_schedule_runs","ac_entitlements","ac_usage_ledger","ac_model_budgets","ac_compensations"}
 func(e *enterprise) installTenantReadPolicies(ctx context.Context)error{
  tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
  if _,err=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(42010001)");err!=nil{return err}
@@ -147,7 +147,7 @@ func(e *enterprise) opsRoutes(m *http.ServeMux){
  m.HandleFunc("GET /readyz",func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Cache-Control","no-store");ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second);defer cancel()
   if e.db.PingContext(ctx)!=nil{apiError(w,503,"Not ready");return}
-  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=8)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
+  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=9)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
   jsonResponse(w,200,map[string]string{"status":"ready"})
  })
  m.HandleFunc("GET /ops/metrics",func(w http.ResponseWriter,r *http.Request){

@@ -32,6 +32,7 @@ import (
 var enterpriseSchema string
 
 type enterprise struct {
+ sandbox sandboxRunner
  deploy deployment
  counters operationalCounters
 	mcpFactory    func(string, string) *mcpClient
@@ -153,6 +154,7 @@ func (e *enterprise) migrate(ctx context.Context) error {
 		}
 	}
 	if err=migrateToolResume(ctx,tx);err!=nil{return err}
+ if err=migrateSecureExecution(ctx,tx);err!=nil{return err}
  if err = seedBuiltin(ctx, tx, ""); err != nil {
 		return err
 	}
@@ -573,6 +575,7 @@ func (e *enterprise) handler() http.Handler {
 	e.opsRoutes(m)
  e.billingRoutes(tenant)
  e.toolRoutes(tenant)
+ e.compensationRoutes(tenant)
 	e.officeRoutes(tenant)
  e.companyRoutes(tenant)
 	wrap("POST /api/auth/login", e.login)
@@ -943,6 +946,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
 	}
 	defer e.db.Close()
  e.deploy=deploy
+ sandbox,err:=sandboxFromEnv();if err!=nil{return err};if sandbox!=nil{e.sandbox=sandbox}
  if deploy.origin!=""{
   var privileged bool
   if err=e.db.QueryRowContext(start,"SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user").Scan(&privileged);err!=nil||privileged{return errors.New("TLS candidate requires a non-superuser, NOBYPASSRLS database runtime role")}

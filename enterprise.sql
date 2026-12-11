@@ -186,3 +186,11 @@ CREATE TABLE IF NOT EXISTS ac_model_budget_grants (
 );
 ALTER TABLE ac_usage_ledger ADD COLUMN IF NOT EXISTS reserved_microusd bigint NOT NULL DEFAULT 0 CHECK(reserved_microusd>=0);
 INSERT INTO ac_schema_version(version) VALUES(8) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS ac_compensations (
+ company_id text NOT NULL, original_id text NOT NULL, inverse_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,original_id), UNIQUE(company_id,inverse_id),
+ FOREIGN KEY(company_id,original_id) REFERENCES ac_tool_calls(company_id,id),
+ FOREIGN KEY(company_id,inverse_id) REFERENCES ac_tool_calls(company_id,id),
+ CHECK(original_id<>inverse_id)
+);

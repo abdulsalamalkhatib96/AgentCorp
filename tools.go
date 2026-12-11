@@ -47,7 +47,7 @@ func seedBuiltin(ctx context.Context, tx *sql.Tx, company string) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO ac_tool_catalog(company_id,connection_id,name,schema,schema_hash) SELECT id,'builtin',$2,$3::jsonb,$4 FROM ac_companies WHERE ($1='' OR id=$1) ON CONFLICT DO NOTHING", company, artifactTool, artifactSchema, hash)
-	return err
+ if err!=nil{return err};return seedSandbox(ctx,tx,company)
 }
 func (e *enterprise) clientFor(endpoint, token string) *mcpClient {
 	if e.mcpFactory != nil {
@@ -397,8 +397,13 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 		done("failed", "Authorization or tool contract no longer valid", nil)
 		return
 	}
-	if a.kind == "builtin" {
-		if err = e.executeBuiltin(call, j); err != nil {
+	if a.kind=="builtin"&&j.Name==sandboxTool{
+  result,err:=e.executeSandbox(call,j)
+  if err!=nil{done("unknown","Sandbox failed or cleanup uncertain; inspect worker before retrying",nil);return}
+  done("succeeded","",result);return
+ }
+ if a.kind == "builtin" {
+  if err = e.executeBuiltin(call, j); err != nil {
 			done("failed", "Workspace transaction failed or authorization revoked", nil)
 		}
 		return
