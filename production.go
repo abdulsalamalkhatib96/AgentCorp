@@ -19,11 +19,13 @@ import (
 
 type deployment struct{
  origin,host,cert,key,process,opsToken string
- credits,rls,rate,rlsWrites bool
+ credits,rls,rate,rlsWrites,modelBudget bool
+ modelRates map[string]modelRateCeiling
 }
 func deploymentFromEnv(dsn string)(deployment,error){
  d:=deployment{origin:os.Getenv("AGENTCORP_PUBLIC_ORIGIN"),cert:os.Getenv("AGENTCORP_TLS_CERT"),key:os.Getenv("AGENTCORP_TLS_KEY"),process:os.Getenv("AGENTCORP_PROCESS"),opsToken:os.Getenv("AGENTCORP_OPS_TOKEN"),
- credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1"}
+ credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1",modelBudget:os.Getenv("AGENTCORP_ENFORCE_MODEL_BUDGET")=="1"}
+ if d.modelBudget{if !d.credits{return d,errors.New("Model budget requires credit enforcement")};var err error;d.modelRates,err=loadRateCeilings();if err!=nil{return d,err}}
  if d.rlsWrites&&!d.rls{return d,errors.New("Scoped writes require scoped reads")}
  if d.process==""{d.process="all"}
  if d.process!="all"&&d.process!="web"&&d.process!="worker"{return d,errors.New("Invalid AGENTCORP_PROCESS")}
@@ -42,7 +44,7 @@ type tenantContextKey struct{}
 func withTenant(ctx context.Context,i identity)context.Context{return context.WithValue(ctx,tenantContextKey{},i)}
 const tenantReader="agentcorp_tenant_reader"
 func quoteSQLIdentifier(s string)string{return "\""+strings.ReplaceAll(s,"\"","\"\"")+"\""}
-var tenantReadTables=[]string{"ac_memberships","ac_companies","ac_departments","ac_agents","ac_providers","ac_tasks","ac_agent_memory","ac_audit","ac_tool_connections","ac_tool_catalog","ac_tool_grants","ac_tool_calls","ac_artifacts","ac_org_roles","ac_objectives","ac_knowledge","ac_goal_tasks","ac_meetings","ac_decisions","ac_schedules","ac_schedule_runs","ac_entitlements","ac_usage_ledger"}
+var tenantReadTables=[]string{"ac_memberships","ac_companies","ac_departments","ac_agents","ac_providers","ac_tasks","ac_agent_memory","ac_audit","ac_tool_connections","ac_tool_catalog","ac_tool_grants","ac_tool_calls","ac_artifacts","ac_org_roles","ac_objectives","ac_knowledge","ac_goal_tasks","ac_meetings","ac_decisions","ac_schedules","ac_schedule_runs","ac_entitlements","ac_usage_ledger","ac_model_budgets"}
 func(e *enterprise) installTenantReadPolicies(ctx context.Context)error{
  tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
  if _,err=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(42010001)");err!=nil{return err}
@@ -145,7 +147,7 @@ func(e *enterprise) opsRoutes(m *http.ServeMux){
  m.HandleFunc("GET /readyz",func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Cache-Control","no-store");ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second);defer cancel()
   if e.db.PingContext(ctx)!=nil{apiError(w,503,"Not ready");return}
-  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=7)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
+  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=8)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
   jsonResponse(w,200,map[string]string{"status":"ready"})
  })
  m.HandleFunc("GET /ops/metrics",func(w http.ResponseWriter,r *http.Request){
@@ -168,13 +170,15 @@ func(e *enterprise) maintenanceWorker(ctx context.Context){
  }
 }
 var errCredits=errors.New("Execution credits unavailable or entitlement inactive")
-func(e *enterprise) reserveCredit(ctx context.Context,company,kind,reference string)(string,error){
+func(e *enterprise) reserveCredit(ctx context.Context,company,kind,reference string)(string,error){return e.reservePricedCredit(ctx,company,kind,reference,0)}
+func(e *enterprise) reservePricedCredit(ctx context.Context,company,kind,reference string,cost int64)(string,error){
  tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return "",err};defer tx.Rollback()
  var left int64
  err=tx.QueryRowContext(ctx,"UPDATE ac_entitlements SET credits=credits-1,updated_at=now() WHERE company_id=$1 AND status='active' AND valid_until>now() AND credits>0 RETURNING credits",company).Scan(&left)
  if errors.Is(err,sql.ErrNoRows){return "",errCredits};if err!=nil{return "",err}
+ if e.deploy.modelBudget&&kind=="model"{if err=reserveModelFunds(ctx,tx,company,cost);err!=nil{return "",err}}
  id:=randomID()
- if _,err=tx.ExecContext(ctx,"INSERT INTO ac_usage_ledger(company_id,id,kind,reference,status) VALUES($1,$2,$3,$4,'reserved')",company,id,kind,reference);err!=nil{return "",err}
+ if _,err=tx.ExecContext(ctx,"INSERT INTO ac_usage_ledger(company_id,id,kind,reference,status,reserved_microusd) VALUES($1,$2,$3,$4,'reserved',$5)",company,id,kind,reference,cost);err!=nil{return "",err}
  if err=tx.Commit();err!=nil{return "",err};return id,nil
 }
 func(e *enterprise) settleCredit(ctx context.Context,company,id string,success bool,tokens int){
@@ -182,9 +186,10 @@ func(e *enterprise) settleCredit(ctx context.Context,company,id string,success b
  call,cancel:=context.WithTimeout(context.WithoutCancel(ctx),5*time.Second);defer cancel()
  _,_=e.db.ExecContext(call,"UPDATE ac_usage_ledger SET status=$3,reported_tokens=$4 WHERE company_id=$1 AND id=$2 AND status='reserved'",company,id,status,tokens)
 }
-type meteredProvider struct{Provider;e *enterprise;company,provider string}
+type meteredProvider struct{Provider;e *enterprise;company,provider,model string}
 func(p meteredProvider)Run(ctx context.Context,a Agent,goal string,prior []Step)(string,int,error){
- id,err:=p.e.reserveCredit(ctx,p.company,"model",p.provider+":"+a.ID)
+ cost,err:=p.e.modelReservation(p.model);if err!=nil{p.e.counters.modelDenied.Add(1);return "",0,err}
+ id,err:=p.e.reservePricedCredit(ctx,p.company,"model",p.provider+":"+a.ID,cost)
  if err!=nil{p.e.counters.modelDenied.Add(1);return "",0,err}
  output,tokens,err:=p.Provider.Run(ctx,a,goal,prior)
  p.e.settleCredit(ctx,p.company,id,err==nil,tokens);return output,tokens,err
@@ -207,8 +212,9 @@ func(e *enterprise) grantCredits(ctx context.Context,g entitlementGrant)error{
 func(e *enterprise) billingRoutes(tenant tenantRoute){
  tenant("GET /api/billing","manage",func(w http.ResponseWriter,r *http.Request,i identity)error{
   return e.read(r.Context(),w,`SELECT jsonb_build_object('entitlement',(SELECT jsonb_build_object('plan',plan,'status',status,'credits',credits,'valid_until',valid_until) FROM ac_entitlements WHERE company_id=$1),
- 'usage',COALESCE((SELECT jsonb_agg(to_jsonb(x) ORDER BY created_at DESC) FROM (SELECT id,kind,reference,status,reported_tokens,created_at FROM ac_usage_ledger WHERE company_id=$1 ORDER BY created_at DESC LIMIT 100) x),'[]'),
- 'enforced',$2::boolean)`,i.company,e.deploy.credits)
+ 'model_budget',(SELECT jsonb_build_object('remaining_microusd',remaining_microusd,'valid_until',valid_until) FROM ac_model_budgets WHERE company_id=$1), 'model_budget_enforced',$3::boolean,
+ 'usage',COALESCE((SELECT jsonb_agg(to_jsonb(x) ORDER BY created_at DESC) FROM (SELECT id,kind,reference,status,reported_tokens,reserved_microusd,created_at FROM ac_usage_ledger WHERE company_id=$1 ORDER BY created_at DESC LIMIT 100) x),'[]'),
+ 'enforced',$2::boolean)`,i.company,e.deploy.credits,e.deploy.modelBudget)
  })
 }
 func(e *enterprise) provisionTenant(ctx context.Context,email,password,name string)(string,error){
@@ -226,6 +232,10 @@ func runOperator(ctx context.Context,dsn,command string)error{
  case "provision":
   id,err:=e.provisionTenant(ctx,os.Getenv("AGENTCORP_OPERATOR_EMAIL"),os.Getenv("AGENTCORP_OPERATOR_PASSWORD"),os.Getenv("AGENTCORP_OPERATOR_COMPANY_NAME"))
   if err!=nil{return err};fmt.Println("Company ID:",id);return nil
+ case "budget":
+ n,err:=strconv.ParseInt(os.Getenv("AGENTCORP_OPERATOR_BUDGET_MICROUSD"),10,64);if err!=nil{return errors.New("Invalid model budget amount")}
+ until,err:=time.Parse(time.RFC3339,os.Getenv("AGENTCORP_OPERATOR_VALID_UNTIL"));if err!=nil{return errors.New("Invalid budget expiry")}
+ return e.grantModelBudget(ctx,modelBudgetGrant{Company:os.Getenv("AGENTCORP_OPERATOR_COMPANY_ID"),Operation:os.Getenv("AGENTCORP_OPERATOR_OPERATION"),Micros:n,Until:until})
  case "credit":
   n,err:=strconv.ParseInt(os.Getenv("AGENTCORP_OPERATOR_CREDITS"),10,64);if err!=nil{return errors.New("Invalid credit count")}
   until,err:=time.Parse(time.RFC3339,os.Getenv("AGENTCORP_OPERATOR_VALID_UNTIL"));if err!=nil{return errors.New("Invalid entitlement expiry")}

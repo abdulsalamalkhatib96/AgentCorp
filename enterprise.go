@@ -867,7 +867,7 @@ func (e *enterprise) provider(ctx context.Context, company, id string) (Provider
 		return nil, err
 	}
 	p:=OpenAIProvider{key:key,model:model,client:&http.Client{Timeout:85*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
- if e.deploy.credits{return meteredProvider{Provider:p,e:e,company:company,provider:id},nil};return p,nil
+ if e.deploy.credits{return meteredProvider{Provider:p,e:e,company:company,provider:id,model:model},nil};return p,nil
 }
 func (e *enterprise) executeJob(ctx context.Context, j enterpriseJob) {
  if j.Kind=="meeting"{e.executeMeeting(ctx,j,e.provider);return}
