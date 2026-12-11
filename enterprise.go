@@ -45,6 +45,7 @@ type plannedAgent struct {
 type enterpriseJob struct {
 	Task
 	Company  string
+ Kind string
 	Lease    string
 	Plan     []plannedAgent
 	Advanced *advancedRun
@@ -558,6 +559,7 @@ func (e *enterprise) handler() http.Handler {
 	}
 	e.toolRoutes(tenant)
 	e.officeRoutes(tenant)
+ e.companyRoutes(tenant)
 	wrap("POST /api/auth/login", e.login)
 	wrap("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) error {
 		if c, err := r.Cookie("agentcorp_session"); err == nil {
@@ -785,7 +787,7 @@ func (e *enterprise) claim(ctx context.Context) (enterpriseJob, error) {
 	var plan, steps, advanced []byte
 	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tasks WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE ac_tasks t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
- FROM candidate c WHERE t.company_id=c.company_id AND t.id=c.id RETURNING t.company_id,t.id,t.goal,t.status,t.plan,t.steps,t.advanced`, j.Lease).Scan(&j.Company, &j.ID, &j.Goal, &j.Status, &plan, &steps, &advanced)
+ FROM candidate c WHERE t.company_id=c.company_id AND t.id=c.id RETURNING t.company_id,t.id,t.goal,t.status,t.plan,t.steps,t.advanced,t.kind`, j.Lease).Scan(&j.Company, &j.ID, &j.Goal, &j.Status, &plan, &steps, &advanced,&j.Kind)
 	if err != nil {
 		return j, err
 	}
@@ -850,6 +852,7 @@ func (e *enterprise) provider(ctx context.Context, company, id string) (Provider
 	return OpenAIProvider{key: key, model: model, client: &http.Client{Timeout: 85 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 func (e *enterprise) executeJob(ctx context.Context, j enterpriseJob) {
+ if j.Kind=="meeting"{e.executeMeeting(ctx,j,e.provider);return}
 	if j.Advanced != nil {
 		e.advancedJob(ctx, j, e.provider)
 		return
@@ -938,9 +941,10 @@ func runEnterprise(ctx context.Context, dsn string) error {
 	defer stop()
 	done := make(chan struct{})
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
 	go func() { defer workers.Done(); e.worker(workerCtx) }()
 	go func() { defer workers.Done(); e.toolWorker(workerCtx) }()
+ go func(){defer workers.Done();e.companyWorker(workerCtx)}()
 	go func() { workers.Wait(); close(done) }()
 	go func() {
 		<-workerCtx.Done()

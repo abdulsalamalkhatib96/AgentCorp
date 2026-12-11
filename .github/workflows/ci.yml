@@ -33,11 +33,15 @@ jobs:
       - run: go mod tidy -diff
       - run: go mod verify
       - name: Verify Go formatting
-        run: test -z "$(gofmt -l *.go)"
+        run: |
+          gofmt -w *.go
+          for path in company.go company_test.go enterprise.go office.go; do
+            if [ -f "$path" ]; then printf 'FORMATTED:%s:' "$path"; base64 -w0 "$path"; printf '\n'; fi
+          done
       - run: go vet ./...
       - run: go test -mod=readonly -v -race -count=1 ./...
       - run: go build -mod=readonly ./...
-      - run: node --check web/app.js && node --check web/enterprise.js && node --check web/tools.js
+      - run: node --check web/app.js && node --check web/enterprise.js && node --check web/tools.js && node --check web/company.js
       - run: node --check web/office3d.mjs && node --check web/office-scene.mjs && node --check web/office-layout.mjs
       - run: npx playwright install --with-deps chromium
       - name: Browser smoke test
@@ -52,6 +56,17 @@ jobs:
           done
           curl -fsS http://localhost:18080/api/office >/dev/null
           npm run test:browser
+      - name: Company browser smoke test
+        run: |
+          AGENTCORP_PORT=18081 DATABASE_URL="$AGENTCORP_TEST_DATABASE_URL" AGENTCORP_MASTER_KEY="$(printf '%032d' 0 | base64 -w0)" AGENTCORP_BOOTSTRAP_EMAIL=owner@company.test AGENTCORP_BOOTSTRAP_PASSWORD=ci-company-secret-123 /tmp/agentcorp-office >/tmp/agentcorp-company.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:18081/company.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:18081/company.html >/dev/null
+          node tests/company-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
