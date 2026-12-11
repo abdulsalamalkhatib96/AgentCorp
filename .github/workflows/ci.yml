@@ -19,6 +19,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       AGENTCORP_TEST_SCOPED_WORKERS: '1'
+      AGENTCORP_TEST_SCOPED_RUNTIME: '1'
       AGENTCORP_TEST_DATABASE_URL: postgres://agentcorp:ci-only-password@localhost:5432/agentcorp_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
