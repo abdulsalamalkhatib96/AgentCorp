@@ -78,3 +78,7 @@ Add charge.refunded and charge.dispute.created to the pinned Stripe webhook. A p
 ### Trace export and load verification
 
 Optional AGENTCORP_OTLP_TRACES_ENDPOINT accepts a trusted operator-managed OTLP/HTTP JSON collector endpoint ending in /v1/traces (HTTPS, or loopback HTTP). Bounded batches and timeouts drop telemetry rather than block execution. HTTP route templates and worker operation names are recorded without request bodies, prompts, credentials or tenant labels. Mission and linked tool spans share a deterministic hashed trace identifier; the exporter is deliberately minimal, not the full OpenTelemetry SDK or propagated parent-child spans. The CI load smoke test asserts the 100-active-mission queue cap under 120 submissions from 8 concurrent clients. Production latency/throughput and host security still require staging measurements.
+
+### MCP reservation ceilings
+
+When model-budget enforcement is enabled, remote MCP dispatches share the same cost reservation balance. Set AGENTCORP_MCP_COST_CEILINGS to a JSON object keyed by configured server alias, then exact tool name, with positive integer micro-USD ceiling per invocation. Missing prices fail closed before tools/call. The existing credit and monetary reservation are atomic. Operator ceilings must cover actual externally billed effects; arbitrary external side effects cannot be guaranteed financially by this application. Sandbox is resource-limited and credit-metered, not a provider-invoice budget.

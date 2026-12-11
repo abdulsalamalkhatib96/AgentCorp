@@ -30,5 +30,12 @@ func TestModelBudgetReservation(t *testing.T){
  if err=e.grantModelBudget(ctx,grant);err!=nil{t.Fatal(err)}
  if _,_,err=meter.Run(ctx,Agent{ID:"employee"},"goal",nil);!errors.Is(err,errModelBudget){t.Fatal("replayed grant replenished funds")}
  meter.model="unpriced-model";if _,_,err=meter.Run(ctx,Agent{ID:"employee"},"goal",nil);!errors.Is(err,errModelBudget){t.Fatal("unpriced model dispatched")}
+ e.deploy.mcpRates=map[string]map[string]int64{"approved": {"write": 1000}}
+ if _,err=e.mcpReservation("unknown","write");!errors.Is(err,errModelBudget){t.Fatal("unpriced MCP alias accepted")}
+ mcpCost,err:=e.mcpReservation("approved","write");if err!=nil||mcpCost!=1000{t.Fatal("MCP cost unavailable")}
+ if _,err=e.reservePricedCredit(ctx,company,"mcp","call-1",mcpCost);!errors.Is(err,errModelBudget){t.Fatal("MCP overspent shared cost budget")}
+ if err=e.grantModelBudget(ctx,modelBudgetGrant{Company:company,Operation:"mcp-test",Micros:1000,Until:expiry});err!=nil{t.Fatal(err)}
+ if _,err=e.reservePricedCredit(ctx,company,"mcp","call-2",mcpCost);err!=nil{t.Fatal(err)}
+ if _,err=e.reservePricedCredit(ctx,company,"mcp","call-3",mcpCost);!errors.Is(err,errModelBudget){t.Fatal("MCP reserve exceeded")}
  owner.company=company;expect(t,owner.call("GET","/api/billing",nil),200)
 }

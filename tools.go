@@ -453,7 +453,12 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 		return
 	}
 	credit:=""
- if e.deploy.credits{credit,err=e.reserveCredit(call,j.Company,"mcp",j.ID);if err!=nil{e.counters.toolDenied.Add(1);done("failed","Execution credits unavailable",nil);return}}
+ if e.deploy.credits{
+  cost,priceErr:=e.mcpReservation(a.alias,j.Name)
+  if priceErr!=nil{e.counters.toolDenied.Add(1);done("failed","External tool cost ceiling not configured",nil);return}
+  credit,err=e.reservePricedCredit(call,j.Company,"mcp",j.ID,cost)
+  if err!=nil{e.counters.toolDenied.Add(1);done("failed","Execution credit or cost reservation unavailable",nil);return}
+ }
  result, err := c.call(call, j.Name, j.Args)
  if err != nil || len(result) > 65536 {
  e.settleCredit(call,j.Company,credit,false,0)

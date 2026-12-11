@@ -21,6 +21,7 @@ type deployment struct{
  origin,host,cert,key,process,opsToken string
  credits,rls,rate,rlsWrites,modelBudget bool
  modelRates map[string]modelRateCeiling
+ mcpRates map[string]map[string]int64
  stripeSecret string
  stripeLive bool
 }
@@ -29,7 +30,7 @@ func deploymentFromEnv(dsn string)(deployment,error){
  credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1",modelBudget:os.Getenv("AGENTCORP_ENFORCE_MODEL_BUDGET")=="1"}
  d.stripeSecret=os.Getenv("AGENTCORP_STRIPE_WEBHOOK_SECRET");d.stripeLive=os.Getenv("AGENTCORP_STRIPE_LIVE")=="1"
  if d.stripeSecret!=""{if !strings.HasPrefix(d.stripeSecret,"whsec_")||len(d.stripeSecret)<20||!d.credits{return d,errors.New("Stripe webhook requires signing secret and credit enforcement")};if d.stripeLive&&d.origin==""{return d,errors.New("Live Stripe requires explicit TLS origin")}}
- if d.modelBudget{if !d.credits{return d,errors.New("Model budget requires credit enforcement")};var err error;d.modelRates,err=loadRateCeilings();if err!=nil{return d,err}}
+ if d.modelBudget{if !d.credits{return d,errors.New("Model budget requires credit enforcement")};var err error;d.modelRates,err=loadRateCeilings();if err!=nil{return d,err};d.mcpRates,err=loadMCPCeilings();if err!=nil{return d,err}}
  if d.rlsWrites&&!d.rls{return d,errors.New("Scoped writes require scoped reads")}
  if d.process==""{d.process="all"}
  if d.process!="all"&&d.process!="web"&&d.process!="worker"{return d,errors.New("Invalid AGENTCORP_PROCESS")}
@@ -182,7 +183,7 @@ func(e *enterprise) reservePricedCredit(ctx context.Context,company,kind,referen
  var left int64
  err=tx.QueryRowContext(ctx,"UPDATE ac_entitlements SET credits=credits-1,updated_at=now() WHERE company_id=$1 AND status='active' AND valid_until>now() AND credits>0 RETURNING credits",company).Scan(&left)
  if errors.Is(err,sql.ErrNoRows){return "",errCredits};if err!=nil{return "",err}
- if e.deploy.modelBudget&&kind=="model"{if err=reserveModelFunds(ctx,tx,company,cost);err!=nil{return "",err}}
+ if e.deploy.modelBudget&&(kind=="model"||kind=="mcp"){if err=reserveModelFunds(ctx,tx,company,cost);err!=nil{return "",err}}
  id:=randomID()
  if _,err=tx.ExecContext(ctx,"INSERT INTO ac_usage_ledger(company_id,id,kind,reference,status,reserved_microusd) VALUES($1,$2,$3,$4,'reserved',$5)",company,id,kind,reference,cost);err!=nil{return "",err}
  if err=tx.Commit();err!=nil{return "",err};return id,nil
