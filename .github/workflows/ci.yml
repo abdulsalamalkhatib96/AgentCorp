@@ -5,13 +5,31 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agentcorp
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: agentcorp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agentcorp -d agentcorp_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      AGENTCORP_TEST_DATABASE_URL: postgres://agentcorp:ci-only-password@localhost:5432/agentcorp_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
+      - run: go mod tidy -diff
+      - run: go mod verify
+      - name: Verify Go formatting
+        run: test -z "$(gofmt -l main.go provider.go enterprise.go enterprise_test.go main_test.go)"
       - run: go vet ./...
-      - run: go test -race ./...
-      - run: go build ./...
-      - run: node --check web/app.js
+      - run: go test -mod=readonly -v -race -count=1 ./...
+      - run: go build -mod=readonly ./...
+      - run: node --check web/app.js && node --check web/enterprise.js

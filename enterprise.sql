@@ -1,0 +1,45 @@
+CREATE TABLE IF NOT EXISTS ac_schema_version (version integer PRIMARY KEY, installed_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ac_users (
+ id text PRIMARY KEY, email text NOT NULL UNIQUE CHECK (email=lower(email)), password_hash text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ac_companies (
+ id text PRIMARY KEY, name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ac_memberships (
+ company_id text NOT NULL REFERENCES ac_companies(id), user_id text NOT NULL REFERENCES ac_users(id),
+ role text NOT NULL CHECK (role IN ('owner','admin','member','viewer')), PRIMARY KEY(company_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS ac_sessions (
+ token_hash text PRIMARY KEY, user_id text NOT NULL REFERENCES ac_users(id) ON DELETE CASCADE, expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ac_sessions_expiry ON ac_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS ac_departments (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, name text NOT NULL, PRIMARY KEY(company_id,id), UNIQUE(company_id,name)
+);
+CREATE TABLE IF NOT EXISTS ac_providers (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, name text NOT NULL, model text NOT NULL, encrypted_key bytea NOT NULL,
+ PRIMARY KEY(company_id,id), UNIQUE(company_id,name)
+);
+CREATE TABLE IF NOT EXISTS ac_agents (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, department_id text NOT NULL, provider_id text,
+ name text NOT NULL, role text NOT NULL, color text NOT NULL, position integer NOT NULL CHECK(position BETWEEN 1 AND 1000), enabled boolean NOT NULL DEFAULT true,
+ PRIMARY KEY(company_id,id), FOREIGN KEY(company_id,department_id) REFERENCES ac_departments(company_id,id),
+ FOREIGN KEY(company_id,provider_id) REFERENCES ac_providers(company_id,id)
+);
+CREATE INDEX IF NOT EXISTS ac_agents_order ON ac_agents(company_id,position,id);
+CREATE TABLE IF NOT EXISTS ac_tasks (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, created_by text NOT NULL REFERENCES ac_users(id),
+ goal text NOT NULL, status text NOT NULL CHECK(status IN ('awaiting_approval','queued','running','completed','failed','cancelled')),
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ plan jsonb NOT NULL, steps jsonb NOT NULL, error text NOT NULL DEFAULT '', lease_token text, lease_until timestamptz,
+ PRIMARY KEY(company_id,id), CHECK((status='running')=(lease_token IS NOT NULL AND lease_until IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS ac_tasks_company ON ac_tasks(company_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS ac_tasks_queue ON ac_tasks(created_at,id) WHERE status='queued';
+CREATE INDEX IF NOT EXISTS ac_tasks_leases ON ac_tasks(lease_until) WHERE status='running';
+CREATE TABLE IF NOT EXISTS ac_audit (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, company_id text NOT NULL REFERENCES ac_companies(id), actor_id text REFERENCES ac_users(id),
+ action text NOT NULL, target_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ac_audit_company ON ac_audit(company_id,id DESC);
+INSERT INTO ac_schema_version(version) VALUES(1) ON CONFLICT DO NOTHING;
