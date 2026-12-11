@@ -30,6 +30,7 @@ import (
 var enterpriseSchema string
 
 type enterprise struct {
+ mcpFactory func(string,string)*mcpClient
 	db            *sql.DB
 	vault         cipher.AEAD
 	loginMu       sync.Mutex
@@ -146,7 +147,8 @@ func (e *enterprise) migrate(ctx context.Context) error {
 			}
 		}
 	}
-	return tx.Commit()
+	if err=seedBuiltin(ctx,tx,"");err!=nil{return err}
+ return tx.Commit()
 }
 func (e *enterprise) encrypt(company, id, key string) ([]byte, error) {
 	nonce := make([]byte, e.vault.NonceSize())
@@ -186,7 +188,8 @@ func createCompany(ctx context.Context, tx *sql.Tx, user, name string) (string, 
 			return "", err
 		}
 	}
-	return id, audit(ctx, tx, identity{user, id, "owner"}, "company.created", id)
+	if err:=seedBuiltin(ctx,tx,id);err!=nil{return "",err}
+ return id, audit(ctx, tx, identity{user, id, "owner"}, "company.created", id)
 }
 func (e *enterprise) bootstrap(ctx context.Context, email, password string) error {
 	tx, err := e.db.BeginTx(ctx, nil)
@@ -544,7 +547,8 @@ func (e *enterprise) handler() http.Handler {
 			return fn(w, r, i)
 		})
 	}
-	wrap("POST /api/auth/login", e.login)
+	e.toolRoutes(tenant)
+ wrap("POST /api/auth/login", e.login)
 	wrap("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) error {
 		if c, err := r.Cookie("agentcorp_session"); err == nil {
 			if _, err = e.db.ExecContext(r.Context(), "DELETE FROM ac_sessions WHERE token_hash=$1", digest(c.Value)); err != nil {
@@ -916,7 +920,11 @@ func runEnterprise(ctx context.Context, dsn string) error {
 	workerCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	done := make(chan struct{})
-	go func() { defer close(done); e.worker(workerCtx) }()
+ var workers sync.WaitGroup
+ workers.Add(2)
+ go func(){defer workers.Done();e.worker(workerCtx)}()
+ go func(){defer workers.Done();e.toolWorker(workerCtx)}()
+ go func(){workers.Wait();close(done)}()()
 	go func() {
 		<-workerCtx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
