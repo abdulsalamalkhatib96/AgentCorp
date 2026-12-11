@@ -175,3 +175,14 @@ CREATE TABLE IF NOT EXISTS ac_rate_windows (
 );
 CREATE INDEX IF NOT EXISTS ac_rate_windows_bucket ON ac_rate_windows(bucket);
 INSERT INTO ac_schema_version(version) VALUES(6) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS ac_model_budgets (
+ company_id text PRIMARY KEY REFERENCES ac_companies(id), remaining_microusd bigint NOT NULL CHECK(remaining_microusd BETWEEN 0 AND 1000000000000),
+ valid_until timestamptz NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ac_model_budget_grants (
+ company_id text NOT NULL REFERENCES ac_companies(id), id text NOT NULL, microusd bigint NOT NULL CHECK(microusd BETWEEN 0 AND 1000000000000),
+ valid_until timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(company_id,id)
+);
+ALTER TABLE ac_usage_ledger ADD COLUMN IF NOT EXISTS reserved_microusd bigint NOT NULL DEFAULT 0 CHECK(reserved_microusd>=0);
+INSERT INTO ac_schema_version(version) VALUES(8) ON CONFLICT DO NOTHING;

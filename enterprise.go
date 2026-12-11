@@ -152,7 +152,8 @@ func (e *enterprise) migrate(ctx context.Context) error {
 			}
 		}
 	}
-	if err = seedBuiltin(ctx, tx, ""); err != nil {
+	if err=migrateToolResume(ctx,tx);err!=nil{return err}
+ if err = seedBuiltin(ctx, tx, ""); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -355,7 +356,8 @@ func (e *enterprise) write(ctx context.Context, w http.ResponseWriter, i identit
 	if current != i.role {
 		return reject(403, "Role changed; retry")
 	}
-	if err = fn(tx); err != nil {
+	if e.deploy.rlsWrites&&scopedWriteAction(action){if err=adoptTenantWriter(ctx,tx,i);err!=nil{return err}}
+ if err = fn(tx); err != nil {
 		return err
 	}
 	if err = audit(ctx, tx, i, action, target); err != nil {
@@ -439,11 +441,15 @@ func (e *enterprise) taskAction(w http.ResponseWriter, r *http.Request, i identi
 		}
 		if action == "approve" && status == "awaiting_approval" {
 			status = "queued"
-		} else if action == "cancel" && (status == "queued" || status == "awaiting_approval") {
-			status = "cancelled"
-			for j := range steps {
-				steps[j].Status = "skipped"
-			}
+		 } else if action=="cancel"&&(status=="queued"||status=="awaiting_approval"||status=="waiting_tools"){
+  if status=="waiting_tools"{
+   var call string
+   err:=tx.QueryRowContext(ctx,"UPDATE ac_tool_calls SET status='rejected',updated_at=now() WHERE company_id=$1 AND task_id=$2 AND status IN ('pending','queued') RETURNING id",i.company,id).Scan(&call)
+   if errors.Is(err,sql.ErrNoRows){return reject(409,"Tool already dispatched or resolved; inspect its outcome")};if err!=nil{return err}
+   if err=audit(ctx,tx,i,"tool.rejected",call);err!=nil{return err}
+  }
+  status="cancelled"
+  for j:=range steps{if steps[j].Status=="pending"||steps[j].Status==waitingToolStatus{steps[j].Status="skipped"}}
 		} else {
 			return reject(409, "Invalid task state")
 		}
@@ -861,7 +867,7 @@ func (e *enterprise) provider(ctx context.Context, company, id string) (Provider
 		return nil, err
 	}
 	p:=OpenAIProvider{key:key,model:model,client:&http.Client{Timeout:85*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
- if e.deploy.credits{return meteredProvider{Provider:p,e:e,company:company,provider:id},nil};return p,nil
+ if e.deploy.credits{return meteredProvider{Provider:p,e:e,company:company,provider:id,model:model},nil};return p,nil
 }
 func (e *enterprise) executeJob(ctx context.Context, j enterpriseJob) {
  if j.Kind=="meeting"{e.executeMeeting(ctx,j,e.provider);return}
@@ -911,7 +917,8 @@ func (e *enterprise) worker(ctx context.Context) {
 		if err := e.expire(ctx); err != nil {
 			log.Printf("lease cleanup failed: %T", err)
 		}
-		j, err := e.claim(ctx)
+		if _,err:=e.resumeToolMission(ctx);err!=nil{log.Printf("tool resume reconciliation failed: %T",err)}
+ j, err := e.claim(ctx)
 		if err == nil {
 			e.executeJob(ctx, j)
 			continue
@@ -941,6 +948,7 @@ func runEnterprise(ctx context.Context, dsn string) error {
   if err=e.db.QueryRowContext(start,"SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=current_user").Scan(&privileged);err!=nil||privileged{return errors.New("TLS candidate requires a non-superuser, NOBYPASSRLS database runtime role")}
  }
  if deploy.rls{if err=e.installTenantReadPolicies(start);err!=nil{return err}}
+ if deploy.rlsWrites{if err=e.installTenantWritePolicies(start);err!=nil{return err}}
 	if err = e.bootstrap(start, os.Getenv("AGENTCORP_BOOTSTRAP_EMAIL"), os.Getenv("AGENTCORP_BOOTSTRAP_PASSWORD")); err != nil {
 		return err
 	}

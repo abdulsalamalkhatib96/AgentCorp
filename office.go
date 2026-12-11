@@ -19,7 +19,7 @@ const officeSQL = `WITH eligible AS (
  SELECT * FROM eligible ORDER BY department,id LIMIT 16 OFFSET $3
 ), active_tasks AS (
  SELECT id,status,steps,advanced,updated_at,kind FROM ac_tasks
- WHERE company_id=$1 AND status IN ('awaiting_approval','queued','running')
+ WHERE company_id=$1 AND status IN ('awaiting_approval','queued','running','waiting_tools')
 ), step_work AS (
  SELECT t.id,t.status,s->>'agent' AS agent,s->>'status' AS step_status
  FROM active_tasks t CROSS JOIN LATERAL jsonb_array_elements(t.steps) s

@@ -35,7 +35,7 @@ jobs:
       - name: Verify Go formatting
         run: |
           gofmt -w *.go
-          for path in company.go company_test.go enterprise.go office.go production.go production_test.go main.go tools.go; do
+          for path in company.go company_test.go enterprise.go office.go production.go production_test.go main.go tools.go advanced.go resume.go resume_test.go tenant_write.go tenant_write_test.go model_budget.go model_budget_test.go; do
             if [ -f "$path" ]; then printf 'FORMATTED:%s:' "$path"; base64 -w0 "$path"; printf '\n'; fi
           done
       - run: go vet ./...

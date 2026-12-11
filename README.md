@@ -118,3 +118,9 @@ Schedules: fixed UTC elapsed intervals (60–43200 minutes), first occurrence no
 ## SaaS release candidate (v1.0.0-rc.1)
 
 Adds operator-managed tenant provisioning, time-limited entitlements and prepaid execution credits with atomic reservations; a tenant billing/usage dashboard at /billing.html; shared PostgreSQL rate limits; restricted RLS read projections; explicit direct TLS staging configuration; separate web/worker modes; health, readiness and protected operational metrics; backup/restore scripts. These are production-oriented foundations, not a general availability release. See [operations guide](ops/PRODUCTION.md) for setup, security boundaries and remaining release gates. Local preview remains the default.
+
+## Durable tool continuation (v1.0.0-rc.2)
+
+Advanced missions with tools enabled may use a `tool_result` node. Its model generates a structured proposal; the call and suspended graph are committed together. The mission waits without retaining a worker lease. A separate administrator approval is required. After a successful tool call, a reconciliation transaction binds the bounded JSON result to the node and queues the existing graph for continuation. Completed model nodes and the planner are not replayed. A failed, rejected, unknown or oversized result fails the mission; no automatic external retry. Legacy `tool_request` leaves retain their proposal-only semantics. Only one blocking tool node per execution wave. Tool results are untrusted inputs and visible in mission history; do not use tools returning secrets. Stop old workers before schema v7 migration.
+
+Cancellation of a waiting mission is allowed only while its tool is still pending/queued: rejection and mission cancellation commit together. A running or already resolved tool cannot be undone by mission cancellation.

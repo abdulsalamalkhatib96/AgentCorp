@@ -87,7 +87,7 @@ func departmentPlan(ctx context.Context,tx *sql.Tx,company,department string)([]
 }
 func companyActiveLimit(ctx context.Context,tx *sql.Tx,company string)error{
  var count int
- if err:=tx.QueryRowContext(ctx,"SELECT count(*) FROM ac_tasks WHERE company_id=$1 AND status IN ('awaiting_approval','queued','running')",company).Scan(&count);err!=nil{return err}
+ if err:=tx.QueryRowContext(ctx,"SELECT count(*) FROM ac_tasks WHERE company_id=$1 AND status IN ('awaiting_approval','queued','running','waiting_tools')",company).Scan(&count);err!=nil{return err}
  if count>=100{return reject(409,"Company mission queue is full")};return nil
 }
 func insertCompanyMission(ctx context.Context,tx *sql.Tx,i identity,goal,dept,objective string,ids []string,auto bool)(string,error){
@@ -288,7 +288,7 @@ func(e *enterprise) tickSchedule(ctx context.Context)(bool,error){
  if err=orgLock(ctx,tx,i.company);err!=nil{return false,err}
  var outstanding bool
  if err=tx.QueryRowContext(ctx,`SELECT EXISTS(SELECT 1 FROM ac_schedule_runs r JOIN ac_tasks t ON (t.company_id,t.id)=(r.company_id,r.task_id)
- WHERE r.company_id=$1 AND r.schedule_id=$2 AND t.status IN ('awaiting_approval','queued','running'))`,i.company,id).Scan(&outstanding);err!=nil{return false,err}
+ WHERE r.company_id=$1 AND r.schedule_id=$2 AND t.status IN ('awaiting_approval','queued','running','waiting_tools'))`,i.company,id).Scan(&outstanding);err!=nil{return false,err}
  if outstanding{
   _,err=tx.ExecContext(ctx,"UPDATE ac_schedules SET next_run=now()+$3*interval '1 minute',reason='Previous occurrence still active' WHERE company_id=$1 AND id=$2",i.company,id,minutes)
   if err!=nil{return false,err};return true,tx.Commit()
@@ -313,7 +313,7 @@ const companyProjection=`SELECT jsonb_build_object(
  'objectives',COALESCE((SELECT jsonb_agg(to_jsonb(x) ORDER BY created_at DESC) FROM (
  SELECT o.id,o.title,o.goal,o.target,o.archived,o.created_at,
  (SELECT count(*) FROM ac_goal_tasks g JOIN ac_tasks t ON (t.company_id,t.id)=(g.company_id,g.task_id) WHERE g.company_id=o.company_id AND g.objective_id=o.id AND t.status='completed') AS completed,
- (SELECT count(*) FROM ac_goal_tasks g JOIN ac_tasks t ON (t.company_id,t.id)=(g.company_id,g.task_id) WHERE g.company_id=o.company_id AND g.objective_id=o.id AND t.status IN ('awaiting_approval','queued','running')) AS active
+ (SELECT count(*) FROM ac_goal_tasks g JOIN ac_tasks t ON (t.company_id,t.id)=(g.company_id,g.task_id) WHERE g.company_id=o.company_id AND g.objective_id=o.id AND t.status IN ('awaiting_approval','queued','running','waiting_tools')) AS active
  FROM ac_objectives o WHERE o.company_id=$1 ORDER BY o.created_at DESC LIMIT 100) x),'[]'),
  'knowledge',COALESCE((SELECT jsonb_agg(to_jsonb(x) ORDER BY created_at DESC) FROM (SELECT id,title,content,archived,created_at FROM ac_knowledge WHERE company_id=$1 ORDER BY created_at DESC LIMIT 100) x),'[]'),
  'meetings',COALESCE((SELECT jsonb_agg(to_jsonb(x) ORDER BY created_at DESC) FROM (SELECT m.id,m.task_id,m.title,m.chair_id,m.participants,m.minutes->>'summary' AS summary,m.created_at,t.status FROM ac_meetings m JOIN ac_tasks t ON (t.company_id,t.id)=(m.company_id,m.task_id) WHERE m.company_id=$1 ORDER BY m.created_at DESC LIMIT 20) x),'[]'),
