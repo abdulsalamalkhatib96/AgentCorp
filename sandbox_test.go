@@ -3,6 +3,7 @@ package main
 import(
  "context"
  "encoding/json"
+ "os"
  "strings"
  "sync"
  "sync/atomic"
@@ -65,4 +66,32 @@ func TestSandboxAndCompensation(t *testing.T){
  expect(t,owner.call("POST",base+"/compensations/"+denied,inverseReq),409)
  w:=owner.call("POST","/api/companies",map[string]string{"Name":"Other sandbox company"});expect(t,w,201);other:=owner;other.company=readResponse[map[string]string](t,w)["id"]
  expect(t,other.call("POST",base+"/compensations/"+orig,inverseReq),404)
+}
+
+func TestRootlessSandboxIntegration(t *testing.T){
+ if os.Getenv("AGENTCORP_SANDBOX_INTEGRATION")!="1"{t.Skip("requires a dedicated rootless Docker host and pre-pulled pinned Python image")}
+ t.Setenv("AGENTCORP_SANDBOX_ENABLED","1");t.Setenv("AGENTCORP_PROCESS","worker")
+ c,err:=sandboxFromEnv();if err!=nil{t.Fatal(err)};if c==nil{t.Fatal("missing sandbox")}
+ ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel()
+ t.Setenv("AGENTCORP_TEST_SECRET","must-not-be-in-container")
+ code:=`import os
+assert os.getuid() == 65534
+assert "AGENTCORP_TEST_SECRET" not in os.environ
+with open("/proc/self/status") as f:
+    status = f.read()
+assert "NoNewPrivs:\t1" in status
+assert "CapEff:\t0000000000000000" in status
+with open("/proc/mounts") as f:
+    mounts = [x.split() for x in f]
+assert any(x[1] == "/" and "ro" in x[3].split(",") for x in mounts)
+with open("/proc/net/route") as f:
+    assert not any(x.split()[1] == "00000000" for x in f.readlines()[1:] if x.split())
+with open("/tmp/smoke","w") as f:
+    f.write("ok")
+print("sandbox-policy-ok")
+`
+ id:=randomID();out,err:=c.Run(ctx,id,code);if err!=nil||!strings.Contains(out.Stdout,"sandbox-policy-ok"){t.Fatalf("real sandbox policy: %+v %v",out,err)}
+ id=randomID();if _,err=c.Run(ctx,id,"import time\ntime.sleep(30)");err==nil{t.Fatal("sandbox wall-clock limit failed")}
+ remaining,err:=c.boundedCommand(ctx,"ps","-a","--filter","name=^/ac-sandbox-"+id+"$","--format","{{.Names}}")
+ if err!=nil||strings.TrimSpace(string(remaining))!=""{t.Fatal("timed-out container remained")}
 }

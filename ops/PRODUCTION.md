@@ -82,3 +82,7 @@ Optional AGENTCORP_OTLP_TRACES_ENDPOINT accepts a trusted operator-managed OTLP/
 ### MCP reservation ceilings
 
 When model-budget enforcement is enabled, remote MCP dispatches share the same cost reservation balance. Set AGENTCORP_MCP_COST_CEILINGS to a JSON object keyed by configured server alias, then exact tool name, with positive integer micro-USD ceiling per invocation. Missing prices fail closed before tools/call. The existing credit and monetary reservation are atomic. Operator ceilings must cover actual externally billed effects; arbitrary external side effects cannot be guaranteed financially by this application. Sandbox is resource-limited and credit-metered, not a provider-invoice budget.
+
+### Actual sandbox acceptance check
+
+On the dedicated Linux rootless Docker worker with the approved digest-pinned image already pulled, export the existing AGENTCORP_SANDBOX_DOCKER, AGENTCORP_SANDBOX_SOCKET and AGENTCORP_SANDBOX_IMAGE settings and run AGENTCORP_SANDBOX_INTEGRATION=1 go test -run '^TestRootlessSandboxIntegration$' -count=1 -v. This exercises the real container user, capability state, no-new-privileges, root mount, lack of default network route, temp storage, credential isolation, deadline and cleanup. It intentionally skips on ordinary CI. It is not a substitute for an independent container escape/security assessment.
