@@ -194,3 +194,16 @@ CREATE TABLE IF NOT EXISTS ac_compensations (
  FOREIGN KEY(company_id,inverse_id) REFERENCES ac_tool_calls(company_id,id),
  CHECK(original_id<>inverse_id)
 );
+
+CREATE TABLE IF NOT EXISTS ac_stripe_bindings (
+ company_id text NOT NULL UNIQUE REFERENCES ac_companies(id), subscription_id text PRIMARY KEY,
+ customer_id text NOT NULL UNIQUE, price_id text NOT NULL, plan text NOT NULL CHECK(plan IN ('starter','business','enterprise')),
+ currency text NOT NULL CHECK(currency='usd'), credits bigint NOT NULL CHECK(credits BETWEEN 1 AND 1000000),
+ minimum_paid bigint NOT NULL CHECK(minimum_paid>0), live boolean NOT NULL, closed boolean NOT NULL DEFAULT false,
+ paid_through timestamptz NOT NULL DEFAULT '1970-01-01T00:00:00Z', created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ac_stripe_invoices (
+ invoice_id text PRIMARY KEY, subscription_id text NOT NULL REFERENCES ac_stripe_bindings(subscription_id), event_id text NOT NULL UNIQUE,
+ period_start timestamptz NOT NULL, period_end timestamptz NOT NULL, UNIQUE(subscription_id,period_start), CHECK(period_end>period_start)
+);
+INSERT INTO ac_schema_version(version) VALUES(10) ON CONFLICT DO NOTHING;

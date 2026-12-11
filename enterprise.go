@@ -578,7 +578,8 @@ func (e *enterprise) handler() http.Handler {
  e.compensationRoutes(tenant)
 	e.officeRoutes(tenant)
  e.companyRoutes(tenant)
-	wrap("POST /api/auth/login", e.login)
+	wrap("POST /api/billing/stripe/webhook", e.stripeWebhook)
+ wrap("POST /api/auth/login", e.login)
 	wrap("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) error {
 		if c, err := r.Cookie("agentcorp_session"); err == nil {
 			if _, err = e.db.ExecContext(r.Context(), "DELETE FROM ac_sessions WHERE token_hash=$1", digest(c.Value)); err != nil {
@@ -790,7 +791,7 @@ func (e *enterprise) handler() http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		if r.Method == "POST" && !e.originAllowed(r) {
+		if r.Method == "POST" && r.URL.Path!="/api/billing/stripe/webhook" && !e.originAllowed(r) {
 			apiError(w, 403, "Same-origin JSON required")
 			return
 		}
