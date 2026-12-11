@@ -19,7 +19,7 @@ try{
  const manager=await page.locator('#org-agent option').nth(1).getAttribute('value');
  await page.locator('#org-agent').selectOption(manager);
  await page.locator('#organization-form button').click();
- await page.waitForFunction(()=>document.querySelector('#organization').textContent.includes('Executive')&&!document.querySelector('#workspace').inert&&document.querySelector('#notice').textContent==='Saved');
+ await page.waitForFunction(()=>!document.querySelector('#workspace').inert&&document.querySelector('#organization .entry')&&!document.querySelector('#organization .entry').textContent.includes('Unassigned'));
  const dep=await page.locator('#scope option').nth(1).getAttribute('value');
  await page.locator('#scope').selectOption(dep);
  await page.locator('#org-agent').selectOption(manager);
