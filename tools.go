@@ -310,6 +310,10 @@ func approvedRole(ctx context.Context, q toolQuery, j queuedTool, lock bool) err
 	return nil
 }
 func (e *enterprise) checkDispatch(ctx context.Context, q toolQuery, j queuedTool, lock bool) (toolAccess, error) {
+ query:="SELECT id FROM ac_tool_calls WHERE company_id=$1 AND id=$2 AND status='running' AND lease_token=$3 AND lease_until>now()"
+ if lock{query+=" FOR SHARE"}
+ var active string
+ if err:=q.QueryRowContext(ctx,query,j.Company,j.ID,j.Lease).Scan(&active);err!=nil{return toolAccess{},errors.New("Tool lease no longer valid")}
 	if err := approvedRole(ctx, q, j, lock); err != nil {
 		return toolAccess{}, err
 	}

@@ -440,11 +440,15 @@ func (e *enterprise) taskAction(w http.ResponseWriter, r *http.Request, i identi
 		}
 		if action == "approve" && status == "awaiting_approval" {
 			status = "queued"
-		} else if action == "cancel" && (status == "queued" || status == "awaiting_approval") {
-			status = "cancelled"
-			for j := range steps {
-				steps[j].Status = "skipped"
-			}
+		 } else if action=="cancel"&&(status=="queued"||status=="awaiting_approval"||status=="waiting_tools"){
+  if status=="waiting_tools"{
+   var call string
+   err:=tx.QueryRowContext(ctx,"UPDATE ac_tool_calls SET status='rejected',updated_at=now() WHERE company_id=$1 AND task_id=$2 AND status IN ('pending','queued') RETURNING id",i.company,id).Scan(&call)
+   if errors.Is(err,sql.ErrNoRows){return reject(409,"Tool already dispatched or resolved; inspect its outcome")};if err!=nil{return err}
+   if err=audit(ctx,tx,i,"tool.rejected",call);err!=nil{return err}
+  }
+  status="cancelled"
+  for j:=range steps{if steps[j].Status=="pending"||steps[j].Status==waitingToolStatus{steps[j].Status="skipped"}}
 		} else {
 			return reject(409, "Invalid task state")
 		}
