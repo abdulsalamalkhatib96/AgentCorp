@@ -22,7 +22,7 @@ func stripeID(s,prefix string)bool{return strings.HasPrefix(s,prefix)&&stripeIDP
 type stripeBinding struct{Company,Subscription,Customer,Price,Plan,Currency string;Credits,MinimumPaid int64;Live bool}
 func(e *enterprise) bindStripe(ctx context.Context,b stripeBinding)error{
  if !companyID(b.Company)||!stripeID(b.Subscription,"sub_")||!stripeID(b.Customer,"cus_")||!stripeID(b.Price,"price_")||(b.Plan!="starter"&&b.Plan!="business"&&b.Plan!="enterprise")||b.Currency!="usd"||b.Credits<1||b.Credits>1000000||b.MinimumPaid<1||b.MinimumPaid>1000000000{return errors.New("Invalid Stripe binding")}
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ tx,err:=e.beginBillingTx(ctx);if err!=nil{return err};defer tx.Rollback()
  if _,err=tx.ExecContext(ctx,`INSERT INTO ac_stripe_bindings(company_id,subscription_id,customer_id,price_id,plan,currency,credits,minimum_paid,live)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,b.Company,b.Subscription,b.Customer,b.Price,b.Plan,b.Currency,b.Credits,b.MinimumPaid,b.Live);err!=nil{return err}
  if err=audit(ctx,tx,identity{company:b.Company},"stripe.bound",b.Subscription);err!=nil{return err};return tx.Commit()
@@ -98,7 +98,7 @@ func(e *enterprise) stripeApply(ctx context.Context,v stripeEvent)error{
  default:return nil
  }
  if !stripeID(subscription,"sub_")||!stripeID(customer,"cus_"){return reject(422,"Unrecognized subscription")}
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ tx,err:=e.beginBillingTx(ctx);if err!=nil{return err};defer tx.Rollback()
  if v.Type=="invoice.payment_succeeded"{if err=lockStripeCharge(ctx,tx,v.Live,invoice.Charge);err!=nil{return err}}
  var b stripeBinding;var closed bool;var paidThrough time.Time
  err=tx.QueryRowContext(ctx,`SELECT company_id,customer_id,price_id,plan,currency,credits,minimum_paid,live,closed,paid_through

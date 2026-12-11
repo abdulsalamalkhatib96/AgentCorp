@@ -9,7 +9,7 @@ import (
 func enableRuntimeScope(t *testing.T,e *enterprise,ctx context.Context){
  t.Helper()
  if !e.deploy.rlsWorkers{enableWorkerScope(t,e,ctx)}
- for _,role:=range []string{dispatcherRole,identityRole}{
+ for _,role:=range []string{dispatcherRole,identityRole,billingRole}{
   if _,err:=e.db.ExecContext(ctx,"DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='"+role+"') THEN CREATE ROLE "+role+" NOLOGIN NOBYPASSRLS; END IF; END $$");err!=nil{t.Fatal(err)}
  }
  if err:=e.installRuntimePolicies(ctx);err!=nil{t.Fatal(err)}
@@ -40,6 +40,10 @@ func TestRuntimeRolesAndSessionRevocation(t *testing.T){
  if _,err=tx.ExecContext(ctx,"SELECT arguments FROM ac_tool_calls");err==nil{t.Fatal("dispatcher read tool payload")};tx.Rollback()
  tx,err=e.beginDispatcherTx(ctx);if err!=nil{t.Fatal(err)}
  if _,err=tx.ExecContext(ctx,"SELECT goal FROM ac_tasks");err==nil{t.Fatal("dispatcher read goal")};tx.Rollback()
+ tx,err=e.beginBillingTx(ctx);if err!=nil{t.Fatal(err)}
+ if _,err=tx.ExecContext(ctx,"SELECT password_hash FROM ac_users");err==nil{t.Fatal("billing read identity secrets")};tx.Rollback()
+ tx,err=e.beginBillingTx(ctx);if err!=nil{t.Fatal(err)}
+ if _,err=tx.ExecContext(ctx,"SELECT goal FROM ac_tasks");err==nil{t.Fatal("billing read task payload")};tx.Rollback()
  // Password change must revoke all previously issued sessions for this user,
  // without revoking another user's session.
  second:=signIn(t,client,"owner@example.test","owner-secret-123");second.company=owner.company

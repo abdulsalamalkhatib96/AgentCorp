@@ -8,6 +8,7 @@ import (
 
 const dispatcherRole="agentcorp_dispatcher"
 const identityRole="agentcorp_identity"
+const billingRole="agentcorp_billing"
 
 func prepareRuntimeRole(ctx context.Context,tx *sql.Tx,schema,role string)error{
  var safe bool
@@ -43,7 +44,7 @@ func(e *enterprise) installRuntimePolicies(ctx context.Context)error{
  if _,err=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(42010004)");err!=nil{return err}
  var schema string;if err=tx.QueryRowContext(ctx,"SELECT current_schema()").Scan(&schema);err!=nil{return err}
  schema=quoteSQLIdentifier(schema)
- for _,role:=range []string{dispatcherRole,identityRole}{if err=prepareRuntimeRole(ctx,tx,schema,role);err!=nil{return err}}
+ for _,role:=range []string{dispatcherRole,identityRole,billingRole}{if err=prepareRuntimeRole(ctx,tx,schema,role);err!=nil{return err}}
  // Global dispatch can access queue metadata and steps for lease recovery,
  // not goals, plans, credentials, tool arguments or tool results.
  dispatch:=map[string]string{
@@ -80,7 +81,32 @@ func(e *enterprise) installRuntimePolicies(ctx context.Context)error{
  if _,err=tx.ExecContext(ctx,"SET LOCAL ROLE "+identityRole);err!=nil{return err}
  if err=denyTableAccess(ctx,tx,schema,[]string{"ac_tasks","ac_providers","ac_tool_connections","ac_tool_calls","ac_entitlements","ac_model_budgets","ac_stripe_bindings","ac_knowledge","ac_agent_memory"});err!=nil{return err}
  if _,err=tx.ExecContext(ctx,"RESET ROLE");err!=nil{return err}
+ // Payment reconciliation is globally keyed by Stripe identifiers. It must
+ // never read workforce data, sessions, model credentials or tool payloads.
+ billing:=map[string]string{
+  "ac_stripe_bindings":"SELECT, INSERT, UPDATE (closed,paid_through)",
+  "ac_stripe_invoices":"SELECT, INSERT",
+  "ac_stripe_payment_holds":"SELECT, INSERT",
+  "ac_entitlements":"SELECT, INSERT, UPDATE (plan,status,credits,valid_until,updated_at)",
+  "ac_credit_grants":"SELECT, INSERT",
+  "ac_model_budgets":"SELECT, INSERT, UPDATE (remaining_microusd,valid_until,updated_at)",
+  "ac_model_budget_grants":"SELECT, INSERT",
+  "ac_audit":"INSERT (company_id,actor_id,action,target_id)",
+ }
+ for table,priv:=range billing{
+  predicate:="true";if table=="ac_audit"{predicate="actor_id IS NULL"}
+  if err=installRolePolicy(ctx,tx,schema+"."+quoteSQLIdentifier(table),billingRole,priv,predicate);err!=nil{return err}
+ }
+ if _,err=tx.ExecContext(ctx,"GRANT USAGE ON SEQUENCE "+schema+".ac_audit_id_seq TO "+billingRole);err!=nil{return err}
+ if _,err=tx.ExecContext(ctx,"SET LOCAL ROLE "+billingRole);err!=nil{return err}
+ if err=denyTableAccess(ctx,tx,schema,[]string{"ac_users","ac_sessions","ac_memberships","ac_providers","ac_tool_connections","ac_tool_calls","ac_tasks","ac_knowledge","ac_agent_memory","ac_usage_ledger"});err!=nil{return err}
+ if _,err=tx.ExecContext(ctx,"RESET ROLE");err!=nil{return err}
  return tx.Commit()
+}
+func(e *enterprise) beginBillingTx(ctx context.Context)(*sql.Tx,error){
+ tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return nil,err}
+ if e.deploy.rlsRuntime{if _,err=tx.ExecContext(ctx,"SET LOCAL ROLE "+billingRole);err!=nil{tx.Rollback();return nil,err}}
+ return tx,nil
 }
 func(e *enterprise) beginDispatcherTx(ctx context.Context)(*sql.Tx,error){
  tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return nil,err}

@@ -209,7 +209,7 @@ func(p meteredProvider)Run(ctx context.Context,a Agent,goal string,prior []Step)
 type entitlementGrant struct{Company,Operation,Plan,Status string;Credits int64;Until time.Time}
 func(e *enterprise) grantCredits(ctx context.Context,g entitlementGrant)error{
  if !companyID(g.Company)||!validText(g.Operation,3,120)||g.Credits<0||g.Credits>1000000||g.Until.IsZero()||(g.Status!="active"&&g.Status!="suspended")||(g.Plan!="trial"&&g.Plan!="starter"&&g.Plan!="business"&&g.Plan!="enterprise"){return errors.New("Invalid entitlement grant")}
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ tx,err:=e.beginBillingTx(ctx);if err!=nil{return err};defer tx.Rollback()
  res,err:=tx.ExecContext(ctx,"INSERT INTO ac_credit_grants(company_id,id,credits,plan,status,valid_until) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",g.Company,g.Operation,g.Credits,g.Plan,g.Status,g.Until)
  if err!=nil{return err};n,err:=res.RowsAffected();if err!=nil{return err}
  if n==0{
@@ -240,6 +240,7 @@ func(e *enterprise) provisionTenant(ctx context.Context,email,password,name stri
 }
 func runOperator(ctx context.Context,dsn,command string)error{
  e,err:=openEnterprise(ctx,dsn,os.Getenv("AGENTCORP_MASTER_KEY"));if err!=nil{return err};defer e.db.Close()
+ e.deploy.rlsRuntime=os.Getenv("AGENTCORP_RLS_RUNTIME")=="1"
  switch command{
  case "provision":
   id,err:=e.provisionTenant(ctx,os.Getenv("AGENTCORP_OPERATOR_EMAIL"),os.Getenv("AGENTCORP_OPERATOR_PASSWORD"),os.Getenv("AGENTCORP_OPERATOR_COMPANY_NAME"))

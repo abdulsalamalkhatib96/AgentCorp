@@ -39,7 +39,7 @@ func reserveModelFunds(ctx context.Context,tx *sql.Tx,company string,cost int64)
 type modelBudgetGrant struct{Company,Operation string;Micros int64;Until time.Time}
 func(e *enterprise) grantModelBudget(ctx context.Context,g modelBudgetGrant)error{
  if !companyID(g.Company)||!validText(g.Operation,3,120)||g.Micros<0||g.Micros>maxBudgetMicros||g.Until.IsZero(){return errors.New("Invalid model budget grant")}
- tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ tx,err:=e.beginBillingTx(ctx);if err!=nil{return err};defer tx.Rollback()
  res,err:=tx.ExecContext(ctx,"INSERT INTO ac_model_budget_grants(company_id,id,microusd,valid_until) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",g.Company,g.Operation,g.Micros,g.Until)
  if err!=nil{return err};n,err:=res.RowsAffected();if err!=nil{return err}
  if n==0{var same bool;if err=tx.QueryRowContext(ctx,"SELECT microusd=$3 AND valid_until=$4 FROM ac_model_budget_grants WHERE company_id=$1 AND id=$2",g.Company,g.Operation,g.Micros,g.Until).Scan(&same);err!=nil{return err};if !same{return errors.New("Budget operation reused with different parameters")};return tx.Commit()}
