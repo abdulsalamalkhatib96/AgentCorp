@@ -113,6 +113,7 @@ func (e *enterprise) delegateObjective(w http.ResponseWriter,r *http.Request,i i
  if !companyID(in.ObjectiveID){return reject(400,"Objective required")}
  ctx:=r.Context();tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
  if err=lockCompanyActor(ctx,tx,i,"manage");err!=nil{return err}
+ if e.deploy.rlsWrites{if err=adoptTenantWriter(ctx,tx,i);err!=nil{return err}}
  if err=orgLock(ctx,tx,i.company);err!=nil{return err}
  id,err:=insertCompanyMission(ctx,tx,i,"",in.DepartmentID,in.ObjectiveID,in.KnowledgeIDs,false);if err!=nil{return err}
  if err=tx.Commit();err!=nil{return err};jsonResponse(w,201,map[string]string{"id":id});return nil
@@ -302,7 +303,7 @@ func(e *enterprise) tickSchedule(ctx context.Context)(bool,error){
 }
 func(e *enterprise) companyWorker(ctx context.Context){
  for ctx.Err()==nil{
-  call,cancel:=context.WithTimeout(ctx,15*time.Second);worked,err:=e.tickSchedule(call);cancel()
+  start:=time.Now();call,cancel:=context.WithTimeout(ctx,15*time.Second);worked,err:=e.tickSchedule(call);cancel();if worked||err!=nil{e.traces.record("schedule.tick","",1,start,err!=nil)}
   if err!=nil{log.Printf("schedule processing failed: %T",err)}
   delay:=5*time.Second;if worked&&err==nil{delay=time.Second}
   select{case <-ctx.Done():return;case <-time.After(delay):}

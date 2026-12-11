@@ -31,7 +31,8 @@ type toolAccess struct {
 }
 type queuedTool struct {
 	Company, ID, Agent, Connection, Name, Hash, Approver, Lease string
-	Args                                                        json.RawMessage
+	TaskID string
+ Args                                                        json.RawMessage
 }
 type toolQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -56,8 +57,15 @@ func (e *enterprise) clientFor(endpoint, token string) *mcpClient {
 	return &mcpClient{endpoint: endpoint, token: token, http: secureMCPClient()}
 }
 func accessTool(ctx context.Context, q toolQuery, company, agent, connection, name string, lock bool) (toolAccess, error) {
+ return selectToolAccess(ctx,q,company,agent,connection,name,lock,true)
+}
+func accessToolMetadata(ctx context.Context, q toolQuery, company, agent, connection, name string, lock bool) (toolAccess,error){
+ return selectToolAccess(ctx,q,company,agent,connection,name,lock,false)
+}
+func selectToolAccess(ctx context.Context, q toolQuery, company, agent, connection, name string, lock, secret bool) (toolAccess, error) {
 	var a toolAccess
-	query := `SELECT c.kind,c.alias,c.endpoint,c.encrypted_token,t.schema,t.schema_hash
+	credential:="NULL::bytea";if secret{credential="c.encrypted_token"}
+ query := `SELECT c.kind,c.alias,c.endpoint,`+credential+`,t.schema,t.schema_hash
  FROM ac_tool_grants g JOIN ac_agents a ON (a.company_id,a.id)=(g.company_id,g.agent_id)
  JOIN ac_tool_catalog t ON (t.company_id,t.connection_id,t.name)=(g.company_id,g.connection_id,g.tool_name)
  JOIN ac_tool_connections c ON (c.company_id,c.id)=(g.company_id,g.connection_id)
@@ -81,7 +89,7 @@ func (e *enterprise) proposeTool(ctx context.Context, tx *sql.Tx, i identity, id
 	if err := validateRequest(r); err != nil {
 		return err
 	}
-	a, err := accessTool(ctx, tx, i.company, agent, r.ConnectionID, r.Tool, true)
+	a, err := accessToolMetadata(ctx, tx, i.company, agent, r.ConnectionID, r.Tool, true)
 	if err != nil {
 		return err
 	}
@@ -224,7 +232,7 @@ func (e *enterprise) toolAction(w http.ResponseWriter, r *http.Request, i identi
 		if action != "approve" || status != "pending" {
 			return reject(409, "Invalid tool call state")
 		}
-		a, err := accessTool(ctx, tx, i.company, agent, connection, name, true)
+		a, err := accessToolMetadata(ctx, tx, i.company, agent, connection, name, true)
 		if err != nil {
 			return err
 		}
@@ -292,7 +300,7 @@ func (e *enterprise) claimTool(ctx context.Context) (queuedTool, error) {
 	err := e.db.QueryRowContext(ctx, `WITH candidate AS (SELECT company_id,id FROM ac_tool_calls WHERE status='queued' AND (tool_name<>'workspace.run_python' OR connection_id<>'builtin' OR $2::boolean) ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE ac_tool_calls t SET status='running',lease_token=$1,lease_until=now()+interval '120 seconds',updated_at=now()
  FROM candidate c WHERE (t.company_id,t.id)=(c.company_id,c.id)
- RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments`, j.Lease,e.sandbox!=nil).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args)
+ RETURNING t.company_id,t.id,t.agent_id,t.connection_id,t.tool_name,t.schema_hash,t.approved_by,t.arguments,COALESCE(t.task_id,'')`, j.Lease,e.sandbox!=nil).Scan(&j.Company, &j.ID, &j.Agent, &j.Connection, &j.Name, &j.Hash, &j.Approver, &j.Args,&j.TaskID)
 	return j, err
 }
 func approvedRole(ctx context.Context, q toolQuery, j queuedTool, lock bool) error {
@@ -445,7 +453,12 @@ func (e *enterprise) executeTool(ctx context.Context, j queuedTool) {
 		return
 	}
 	credit:=""
- if e.deploy.credits{credit,err=e.reserveCredit(call,j.Company,"mcp",j.ID);if err!=nil{e.counters.toolDenied.Add(1);done("failed","Execution credits unavailable",nil);return}}
+ if e.deploy.credits{
+  cost,priceErr:=e.mcpReservation(a.alias,j.Name)
+  if priceErr!=nil{e.counters.toolDenied.Add(1);done("failed","External tool cost ceiling not configured",nil);return}
+  credit,err=e.reservePricedCredit(call,j.Company,"mcp",j.ID,cost)
+  if err!=nil{e.counters.toolDenied.Add(1);done("failed","Execution credit or cost reservation unavailable",nil);return}
+ }
  result, err := c.call(call, j.Name, j.Args)
  if err != nil || len(result) > 65536 {
  e.settleCredit(call,j.Company,credit,false,0)
@@ -481,7 +494,7 @@ func (e *enterprise) toolWorker(ctx context.Context) {
 		_ = e.expireTools(ctx)
 		j, err := e.claimTool(ctx)
 		if err == nil {
-			e.executeTool(ctx, j)
+			start:=time.Now();e.executeTool(ctx, j);correlation:=j.TaskID;if correlation==""{correlation=j.ID};e.traces.record("tool.execute",correlation,5,start,false)
 			continue
 		}
 		select {

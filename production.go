@@ -21,6 +21,7 @@ type deployment struct{
  origin,host,cert,key,process,opsToken string
  credits,rls,rate,rlsWrites,modelBudget bool
  modelRates map[string]modelRateCeiling
+ mcpRates map[string]map[string]int64
  stripeSecret string
  stripeLive bool
 }
@@ -29,7 +30,7 @@ func deploymentFromEnv(dsn string)(deployment,error){
  credits:os.Getenv("AGENTCORP_ENFORCE_CREDITS")=="1",rls:os.Getenv("AGENTCORP_RLS_READS")=="1",rate:os.Getenv("AGENTCORP_SHARED_RATE_LIMIT")=="1",rlsWrites:os.Getenv("AGENTCORP_RLS_WRITES")=="1",modelBudget:os.Getenv("AGENTCORP_ENFORCE_MODEL_BUDGET")=="1"}
  d.stripeSecret=os.Getenv("AGENTCORP_STRIPE_WEBHOOK_SECRET");d.stripeLive=os.Getenv("AGENTCORP_STRIPE_LIVE")=="1"
  if d.stripeSecret!=""{if !strings.HasPrefix(d.stripeSecret,"whsec_")||len(d.stripeSecret)<20||!d.credits{return d,errors.New("Stripe webhook requires signing secret and credit enforcement")};if d.stripeLive&&d.origin==""{return d,errors.New("Live Stripe requires explicit TLS origin")}}
- if d.modelBudget{if !d.credits{return d,errors.New("Model budget requires credit enforcement")};var err error;d.modelRates,err=loadRateCeilings();if err!=nil{return d,err}}
+ if d.modelBudget{if !d.credits{return d,errors.New("Model budget requires credit enforcement")};var err error;d.modelRates,err=loadRateCeilings();if err!=nil{return d,err};d.mcpRates,err=loadMCPCeilings();if err!=nil{return d,err}}
  if d.rlsWrites&&!d.rls{return d,errors.New("Scoped writes require scoped reads")}
  if d.process==""{d.process="all"}
  if d.process!="all"&&d.process!="web"&&d.process!="worker"{return d,errors.New("Invalid AGENTCORP_PROCESS")}
@@ -144,14 +145,14 @@ type statusWriter struct{http.ResponseWriter;code int}
 func(w *statusWriter)WriteHeader(code int){if w.code==0{w.code=code;w.ResponseWriter.WriteHeader(code)}}
 func(w *statusWriter)Write(b []byte)(int,error){if w.code==0{w.WriteHeader(200)};return w.ResponseWriter.Write(b)}
 func(e *enterprise) measured(h http.Handler)http.Handler{
- return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){e.counters.requests.Add(1);s:=&statusWriter{ResponseWriter:w};h.ServeHTTP(s,r);if s.code>=500{e.counters.errors.Add(1)}})
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){start:=time.Now();e.counters.requests.Add(1);s:=&statusWriter{ResponseWriter:w};h.ServeHTTP(s,r);if s.code>=500{e.counters.errors.Add(1)};name:=r.Pattern;if name==""{name="HTTP unmatched"};e.traces.record(name,"",2,start,s.code>=500)})
 }
 func(e *enterprise) opsRoutes(m *http.ServeMux){
  m.HandleFunc("GET /healthz",func(w http.ResponseWriter,r *http.Request){w.Header().Set("Cache-Control","no-store");jsonResponse(w,200,map[string]string{"status":"ok"})})
  m.HandleFunc("GET /readyz",func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Cache-Control","no-store");ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second);defer cancel()
   if e.db.PingContext(ctx)!=nil{apiError(w,503,"Not ready");return}
-  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=10)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
+  var version bool;if err:=e.db.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM ac_schema_version WHERE version=11)").Scan(&version);err!=nil||!version{apiError(w,503,"Not ready");return}
   jsonResponse(w,200,map[string]string{"status":"ready"})
  })
  m.HandleFunc("GET /ops/metrics",func(w http.ResponseWriter,r *http.Request){
@@ -160,7 +161,8 @@ func(e *enterprise) opsRoutes(m *http.ServeMux){
   var missions,tools,schedules int64
   if err:=e.db.QueryRowContext(ctx,"SELECT (SELECT count(*) FROM ac_tasks WHERE status='queued'),(SELECT count(*) FROM ac_tool_calls WHERE status='queued'),(SELECT count(*) FROM ac_schedules WHERE enabled AND next_run<=now())").Scan(&missions,&tools,&schedules);err!=nil{apiError(w,503,"Metrics unavailable");return}
   w.Header().Set("Cache-Control","no-store");w.Header().Set("Content-Type","text/plain; version=0.0.4")
-  fmt.Fprintf(w,"agentcorp_http_requests_total %d\nagentcorp_http_errors_total %d\nagentcorp_model_credit_denials_total %d\nagentcorp_tool_credit_denials_total %d\nagentcorp_missions_queued %d\nagentcorp_tools_queued %d\nagentcorp_schedules_due %d\n",e.counters.requests.Load(),e.counters.errors.Load(),e.counters.modelDenied.Load(),e.counters.toolDenied.Load(),missions,tools,schedules)
+  if e.traces!=nil{fmt.Fprintf(w,"agentcorp_trace_dropped_total %d\n",e.traces.dropped.Load())}
+ fmt.Fprintf(w,"agentcorp_http_requests_total %d\nagentcorp_http_errors_total %d\nagentcorp_model_credit_denials_total %d\nagentcorp_tool_credit_denials_total %d\nagentcorp_missions_queued %d\nagentcorp_tools_queued %d\nagentcorp_schedules_due %d\n",e.counters.requests.Load(),e.counters.errors.Load(),e.counters.modelDenied.Load(),e.counters.toolDenied.Load(),missions,tools,schedules)
  })
 }
 func(e *enterprise) maintenanceWorker(ctx context.Context){
@@ -181,7 +183,7 @@ func(e *enterprise) reservePricedCredit(ctx context.Context,company,kind,referen
  var left int64
  err=tx.QueryRowContext(ctx,"UPDATE ac_entitlements SET credits=credits-1,updated_at=now() WHERE company_id=$1 AND status='active' AND valid_until>now() AND credits>0 RETURNING credits",company).Scan(&left)
  if errors.Is(err,sql.ErrNoRows){return "",errCredits};if err!=nil{return "",err}
- if e.deploy.modelBudget&&kind=="model"{if err=reserveModelFunds(ctx,tx,company,cost);err!=nil{return "",err}}
+ if e.deploy.modelBudget&&(kind=="model"||kind=="mcp"){if err=reserveModelFunds(ctx,tx,company,cost);err!=nil{return "",err}}
  id:=randomID()
  if _,err=tx.ExecContext(ctx,"INSERT INTO ac_usage_ledger(company_id,id,kind,reference,status,reserved_microusd) VALUES($1,$2,$3,$4,'reserved',$5)",company,id,kind,reference,cost);err!=nil{return "",err}
  if err=tx.Commit();err!=nil{return "",err};return id,nil

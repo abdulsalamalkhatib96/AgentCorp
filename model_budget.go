@@ -47,3 +47,19 @@ func(e *enterprise) grantModelBudget(ctx context.Context,g modelBudgetGrant)erro
  ON CONFLICT(company_id) DO UPDATE SET remaining_microusd=ac_model_budgets.remaining_microusd+EXCLUDED.remaining_microusd,valid_until=EXCLUDED.valid_until,updated_at=now()`,g.Company,g.Micros,g.Until);err!=nil{return err}
  if err=audit(ctx,tx,identity{company:g.Company},"model_budget.granted",g.Operation);err!=nil{return err};return tx.Commit()
 }
+
+func loadMCPCeilings()(map[string]map[string]int64,error){
+ raw:=os.Getenv("AGENTCORP_MCP_COST_CEILINGS")
+ if raw==""{return map[string]map[string]int64{},nil}
+ var rates map[string]map[string]int64
+ if len(raw)>32768||decodeStrict([]byte(raw),&rates)!=nil||rates==nil||len(rates)>64{return nil,errors.New("Invalid MCP cost ceilings")}
+ for alias,entries:=range rates{
+  if !validText(alias,1,100)||strings.TrimSpace(alias)!=alias||len(entries)>256{return nil,errors.New("Invalid MCP price alias")}
+  for tool,cost:=range entries{if !validText(tool,1,128)||cost<1||cost>maxBudgetMicros{return nil,errors.New("Invalid MCP tool cost ceiling")}}
+ }
+ return rates,nil
+}
+func(e *enterprise) mcpReservation(alias,tool string)(int64,error){
+ if !e.deploy.modelBudget{return 0,nil}
+ cost,ok:=e.deploy.mcpRates[alias][tool];if !ok||cost<1||cost>maxBudgetMicros{return 0,errModelBudget};return cost,nil
+}
