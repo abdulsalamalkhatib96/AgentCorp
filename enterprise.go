@@ -159,8 +159,9 @@ func (e *enterprise) login(w http.ResponseWriter,r *http.Request) error {
  e.loginAttempts++;e.loginMu.Unlock()
  email:=strings.ToLower(strings.TrimSpace(in.Email))
  if !validEmail(email)||!validPassword(in.Password){return reject(401,"Invalid credentials")}
+ tx,err:=e.db.BeginTx(r.Context(),nil);if err!=nil{return err};defer tx.Rollback()
  var id,hash string
- err:=e.db.QueryRowContext(r.Context(),"SELECT id,password_hash FROM ac_users WHERE email=$1",email).Scan(&id,&hash)
+ err=tx.QueryRowContext(r.Context(),"SELECT id,password_hash FROM ac_users WHERE email=$1 FOR SHARE",email).Scan(&id,&hash)
  if errors.Is(err,sql.ErrNoRows) {
   // A fixed valid bcrypt hash keeps unknown-user work comparable.
   _=bcrypt.CompareHashAndPassword([]byte("$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxFoU5Zog2DQjFcG1lOqD0SL87K"),[]byte(in.Password))
@@ -169,7 +170,8 @@ func (e *enterprise) login(w http.ResponseWriter,r *http.Request) error {
  if err!=nil{return err}
  if bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Password))!=nil{return reject(401,"Invalid credentials")}
  token:=randomID()
- if _,err=e.db.ExecContext(r.Context(),"INSERT INTO ac_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",digest(token),id);err!=nil{return err}
+ if _,err=tx.ExecContext(r.Context(),"INSERT INTO ac_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",digest(token),id);err!=nil{return err}
+ if err=tx.Commit();err!=nil{return err}
  http.SetCookie(w,&http.Cookie{Name:"agentcorp_session",Value:token,Path:"/",HttpOnly:true,Secure:r.TLS!=nil,SameSite:http.SameSiteStrictMode,MaxAge:43200})
  jsonResponse(w,200,map[string]bool{"ok":true});return nil
 }
@@ -182,6 +184,9 @@ func (e *enterprise) read(ctx context.Context,w http.ResponseWriter,query string
 }
 func (e *enterprise) write(ctx context.Context,w http.ResponseWriter,i identity,action,target string,fn func(*sql.Tx)error)error {
  tx,err:=e.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ var current string
+ if err=tx.QueryRowContext(ctx,"SELECT role FROM ac_memberships WHERE company_id=$1 AND user_id=$2 FOR SHARE",i.company,i.user).Scan(&current);err!=nil{if errors.Is(err,sql.ErrNoRows){return reject(403,"Membership revoked")};return err}
+ if current!=i.role{return reject(403,"Role changed; retry")}
  if err=fn(tx);err!=nil{return err}
  if err=audit(ctx,tx,i,action,target);err!=nil{return err}
  if err=tx.Commit();err!=nil{return err}
@@ -254,6 +259,33 @@ func (e *enterprise) handler()http.Handler{
  wrap("POST /api/auth/logout",func(w http.ResponseWriter,r *http.Request)error{
   if c,err:=r.Cookie("agentcorp_session");err==nil{if _,err=e.db.ExecContext(r.Context(),"DELETE FROM ac_sessions WHERE token_hash=$1",digest(c.Value));err!=nil{return err}}
   http.SetCookie(w,&http.Cookie{Name:"agentcorp_session",Path:"/",MaxAge:-1,HttpOnly:true,SameSite:http.SameSiteStrictMode,Secure:r.TLS!=nil});jsonResponse(w,200,map[string]bool{"ok":true});return nil
+ })
+ wrap("POST /api/auth/password",func(w http.ResponseWriter,r *http.Request)error{
+  i,err:=e.session(r.Context(),r);if err!=nil{return err}
+  var in struct{Current,Next string};if err=decodeBody(w,r,&in);err!=nil{return err}
+  if !validPassword(in.Current)||!validPassword(in.Next){return reject(400,"Passwords must be 12–72 bytes")}
+  tx,err:=e.db.BeginTx(r.Context(),nil);if err!=nil{return err};defer tx.Rollback()
+  var hash string;if err=tx.QueryRowContext(r.Context(),"SELECT password_hash FROM ac_users WHERE id=$1 FOR UPDATE",i.user).Scan(&hash);err!=nil{return err}
+  if bcrypt.CompareHashAndPassword([]byte(hash),[]byte(in.Current))!=nil{return reject(403,"Current password is incorrect")}
+  newHash,err:=passwordHash(in.Next);if err!=nil{return err}
+  if _,err=tx.ExecContext(r.Context(),"UPDATE ac_users SET password_hash=$2 WHERE id=$1",i.user,newHash);err!=nil{return err}
+  if _,err=tx.ExecContext(r.Context(),"DELETE FROM ac_sessions WHERE user_id=$1",i.user);err!=nil{return err}
+  if err=tx.Commit();err!=nil{return err}
+  http.SetCookie(w,&http.Cookie{Name:"agentcorp_session",Path:"/",MaxAge:-1,HttpOnly:true,SameSite:http.SameSiteStrictMode,Secure:r.TLS!=nil});jsonResponse(w,200,map[string]bool{"ok":true});return nil
+ })
+ tenant("POST /api/enterprise/members/{id}/role","members",func(w http.ResponseWriter,r *http.Request,i identity)error{
+  var in struct{Role string};if err:=decodeBody(w,r,&in);err!=nil{return err}
+  if in.Role!="admin"&&in.Role!="member"&&in.Role!="viewer"{return reject(400,"Invalid role")}
+  id:=r.PathValue("id")
+  return e.write(r.Context(),w,i,"member.role_changed",id,func(tx *sql.Tx)error{
+   result,err:=tx.ExecContext(r.Context(),"UPDATE ac_memberships SET role=$3 WHERE company_id=$1 AND user_id=$2 AND role<>'owner'",i.company,id,in.Role);if err!=nil{return err};n,err:=result.RowsAffected();if err!=nil{return err};if n!=1{return sql.ErrNoRows};return nil
+  })
+ })
+ tenant("POST /api/enterprise/members/{id}/remove","members",func(w http.ResponseWriter,r *http.Request,i identity)error{
+  id:=r.PathValue("id")
+  return e.write(r.Context(),w,i,"member.removed",id,func(tx *sql.Tx)error{
+   result,err:=tx.ExecContext(r.Context(),"DELETE FROM ac_memberships WHERE company_id=$1 AND user_id=$2 AND role<>'owner'",i.company,id);if err!=nil{return err};n,err:=result.RowsAffected();if err!=nil{return err};if n!=1{return sql.ErrNoRows};return nil
+  })
  })
  wrap("GET /api/companies",func(w http.ResponseWriter,r *http.Request)error{i,err:=e.session(r.Context(),r);if err!=nil{return err};return e.read(r.Context(),w,"SELECT COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'role',m.role) ORDER BY c.name),'[]') FROM ac_memberships m JOIN ac_companies c ON c.id=m.company_id WHERE m.user_id=$1",i.user)})
  wrap("POST /api/companies",func(w http.ResponseWriter,r *http.Request)error{

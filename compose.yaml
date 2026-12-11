@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: agentcorp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: agentcorp
+    volumes:
+      - agentcorp_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentcorp -d agentcorp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      AGENTCORP_MASTER_KEY: ${AGENTCORP_MASTER_KEY:?Set AGENTCORP_MASTER_KEY}
+      AGENTCORP_BOOTSTRAP_EMAIL: ${AGENTCORP_BOOTSTRAP_EMAIL:?Set AGENTCORP_BOOTSTRAP_EMAIL}
+      AGENTCORP_BOOTSTRAP_PASSWORD: ${AGENTCORP_BOOTSTRAP_PASSWORD:?Set AGENTCORP_BOOTSTRAP_PASSWORD}
+      AGENTCORP_BIND: 0.0.0.0
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+volumes:
+  agentcorp_pg:
