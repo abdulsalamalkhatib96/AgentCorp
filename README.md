@@ -11,7 +11,7 @@ AgentCorp is a local AI workforce control room. This branch introduces a Postgre
 
 The database port is not published. The app is published only on the loopback interface. Keep .env private. The master key is required on every restart; securely back it up separately from the database. Losing it renders existing encrypted provider keys unreadable. Do not expose this preview to the Internet or through a reverse proxy.
 
-To run without containers, install Go 1.23+ and PostgreSQL 16, export the required environment variables, run `go mod tidy` (while the dependency lock is being finalized), then `go run .`. The server creates the first schema on startup and creates the initial owner only if the user table is empty. Bootstrap environment values do not overwrite existing credentials. Change your initial password after setup.
+To run without containers, install Go 1.23+ and PostgreSQL 16, export the required environment variables, run `go mod download`, then `go run .`. The server creates the first schema on startup and creates the initial owner only if the user table is empty. Bootstrap environment values do not overwrite existing credentials. Change your initial password after setup.
 
 ## Local legacy mode
 
@@ -47,7 +47,8 @@ The API verifies the session and membership on every tenant request. Tenant rela
 ## Testing
 
 ```sh
-go mod tidy
+go mod tidy -diff
+go mod verify
 go vet ./...
 go test -race -count=1 ./...
 go build ./...

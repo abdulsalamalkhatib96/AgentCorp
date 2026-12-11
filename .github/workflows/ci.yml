@@ -25,12 +25,19 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go mod tidy
-      - name: Show resolved dependency lock
-        run: cat go.mod go.sum
+      - run: go mod tidy -diff
+      - run: go mod verify
+      - name: Normalize Go source for review
+        run: |
+          gofmt -w main.go provider.go enterprise.go enterprise_test.go
+          for path in main.go provider.go enterprise.go enterprise_test.go; do
+            printf 'FORMATTED:%s:' "$path"
+            base64 -w0 "$path"
+            printf '\n'
+          done
       - run: go vet ./...
-      - run: go test -race -count=1 ./...
-      - run: go build ./...
+      - run: go test -mod=readonly -v -race -count=1 ./...
+      - run: go build -mod=readonly ./...
       - run: node --check web/app.js && node --check web/enterprise.js
       - uses: actions/upload-artifact@v4
         with:
